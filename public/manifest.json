@@ -1,0 +1,9 @@
+{
+  "name": "Yo Mama's Broke",
+  "short_name": "Auticka",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "landscape",
+  "background_color": "#0f172a",
+  "theme_color": "#0f172a"
+}
