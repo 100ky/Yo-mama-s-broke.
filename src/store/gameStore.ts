@@ -1,4 +1,6 @@
 import { create } from 'zustand';
+import { type RacerDefinition, TOY_RACERS } from '../sim/racers';
+import type { Standing } from '../sim/standings';
 import { LIVING_ROOM_TRACK, type TrackDefinition } from '../sim/track';
 import { loadSave, writeSave } from './saveStorage';
 
@@ -12,6 +14,8 @@ export interface GameTelemetry {
   countdown: number;
   /** Running time of the current lap. */
   lapTimeMs: number;
+  /** Current place of the player, 1 for the leader. */
+  place: number;
   isWrongWay: boolean;
 }
 
@@ -20,6 +24,8 @@ export interface GameStoreState extends GameTelemetry {
   muted: boolean;
   /** Track the engine is built with. */
   track: TrackDefinition;
+  /** Everybody in the race including the player, in grid order. */
+  racers: readonly RacerDefinition[];
   /** Changes with every started race, which tells the engine to restart. */
   raceId: number;
   /** Laps completed in the current race. */
@@ -30,10 +36,13 @@ export interface GameStoreState extends GameTelemetry {
   bestLapMs: number | null;
   /** The current race has set the record. */
   isNewRecord: boolean;
+  /** Results from the winner to the last racer, empty until the player's finish. */
+  standings: readonly Standing[];
   startRace: () => void;
   togglePause: () => void;
   completeLap: (lapMs: number) => void;
-  finishRace: () => void;
+  /** Opens the results; called again whenever another racer arrives. */
+  finishRace: (standings: readonly Standing[]) => void;
   returnToMenu: () => void;
   setTelemetry: (telemetry: GameTelemetry) => void;
   toggleMuted: () => void;
@@ -48,14 +57,17 @@ export const useGameStore = create<GameStoreState>((set) => ({
   fps: 0,
   countdown: 0,
   lapTimeMs: 0,
+  place: TOY_RACERS.length,
   isWrongWay: false,
   muted: save.muted,
   track: LIVING_ROOM_TRACK,
+  racers: TOY_RACERS,
   raceId: 0,
   lapTimesMs: [],
   lastLapDeltaMs: null,
   bestLapMs: save.bestLapMs,
   isNewRecord: false,
+  standings: [],
   startRace: () =>
     set((state) => ({
       phase: 'racing',
@@ -64,10 +76,12 @@ export const useGameStore = create<GameStoreState>((set) => ({
       isDrifting: false,
       countdown: 3,
       lapTimeMs: 0,
+      place: state.racers.length,
       isWrongWay: false,
       lapTimesMs: [],
       lastLapDeltaMs: null,
       isNewRecord: false,
+      standings: [],
     })),
   togglePause: () =>
     set((state) => {
@@ -85,7 +99,7 @@ export const useGameStore = create<GameStoreState>((set) => ({
         isNewRecord: isNewRecord || isRecord,
       };
     }),
-  finishRace: () => set({ phase: 'finished' }),
+  finishRace: (standings) => set({ phase: 'finished', standings }),
   returnToMenu: () =>
     set({ phase: 'menu', speedKmh: 0, isDrifting: false, fps: 0 }),
   setTelemetry: (telemetry) => set(telemetry),

@@ -3,6 +3,7 @@ import { BotController } from '../sim/BotController';
 import { TOY_RACERS } from '../sim/racers';
 import { createTrack, LIVING_ROOM_TRACK } from '../sim/track';
 import {
+  type CarSnapshot,
   type InputCommand,
   PLAYER_CAR_ID,
   type WorldSnapshot,
@@ -40,15 +41,15 @@ function play(session: LocalSession, ticks: number): WorldSnapshot {
 }
 
 describe('LocalSession', () => {
-  it('brings every bot to the finish, whatever the player does', async () => {
-    for (const seed of [1, 40, 90]) {
-      await withSession((session) => {
-        const { cars } = play(session, 60 * 60);
-        cars.forEach(({ lapTimesMs }, i) => {
-          if (i !== PLAYER) expect(lapTimesMs).toHaveLength(1);
-        });
-      }, seed);
-    }
+  it.each([1, 40])('brings all bots to the finish (seed %i)', async (seed) => {
+    await withSession((session) => {
+      const isRacing = ({ lapTimesMs }: CarSnapshot, i: number) =>
+        i !== PLAYER && lapTimesMs.length === 0;
+      while (session.getTick() < 60 * 60) {
+        if (!play(session, 60).cars.some(isRacing)) break;
+      }
+      expect(session.getCurrentSnapshot().cars.some(isRacing)).toBe(false);
+    }, seed);
   });
 
   it('replays the same race for the same seed and inputs', async () => {

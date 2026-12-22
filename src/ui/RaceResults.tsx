@@ -1,10 +1,13 @@
 import { useEffect, useRef } from 'react';
+import { PLAYER_CAR_ID } from '../sim/types';
 import { useGameStore } from '../store/gameStore';
 import { formatTime } from './formatTime';
 
-/** The race comes out as a till receipt: laps are the items, time is the total. */
+/** The race comes out as a till receipt: racers are the items, place the total. */
 export function RaceResults() {
   const trackName = useGameStore((s) => s.track.name);
+  const racers = useGameStore((s) => s.racers);
+  const standings = useGameStore((s) => s.standings);
   const lapTimesMs = useGameStore((s) => s.lapTimesMs);
   const bestLapMs = useGameStore((s) => s.bestLapMs);
   const isNewRecord = useGameStore((s) => s.isNewRecord);
@@ -16,8 +19,7 @@ export function RaceResults() {
     againRef.current?.focus();
   }, []);
 
-  const fastestMs = Math.min(...lapTimesMs);
-  const totalMs = lapTimesMs.reduce((sum, lapMs) => sum + lapMs, 0);
+  const place = standings.findIndex(({ id }) => id === PLAYER_CAR_ID) + 1;
 
   return (
     <section
@@ -29,34 +31,44 @@ export function RaceResults() {
         <p className="text-center">Trať {trackName}</p>
 
         <ol className="mt-2 border-t border-dashed border-zinc-400 pt-2">
-          {lapTimesMs.map((lapMs, i) => (
+          {standings.map(({ id, totalMs }, i) => (
             <li
-              // biome-ignore lint/suspicious/noArrayIndexKey: laps only ever append
-              key={i}
-              className={`flex justify-between tabular-nums ${lapMs === fastestMs ? 'font-bold' : ''}`}
+              key={id}
+              className={`flex justify-between tabular-nums ${id === PLAYER_CAR_ID ? 'font-bold' : ''}`}
             >
-              <span>{i + 1}. kolo</span>
-              <span>{formatTime(lapMs)}</span>
+              <span>
+                {i + 1}.{' '}
+                {id === PLAYER_CAR_ID
+                  ? 'Ty'
+                  : racers.find((racer) => racer.id === id)?.name}
+              </span>
+              <span>
+                {totalMs === null ? 'ještě jede' : formatTime(totalMs)}
+              </span>
             </li>
           ))}
         </ol>
 
         <p className="mt-2 flex items-baseline justify-between border-t border-dashed border-zinc-400 pt-2 text-xl font-bold tabular-nums">
           <span>Celkem</span>
-          <span>{formatTime(totalMs)}</span>
+          <span>{place}. místo</span>
         </p>
-        {bestLapMs !== null && (
-          <p className="flex justify-between tabular-nums">
-            <span>Rekord na kolo</span>
-            <span>{formatTime(bestLapMs)}</span>
-          </p>
-        )}
-        <p className="mt-2 text-center">Děkujeme, přijeďte zas.</p>
-
-        {isNewRecord && (
-          <p className="stamp mx-auto mt-1 -mb-2 w-max rounded-md border-4 border-red-600/85 px-3 py-1 font-sans text-2xl font-black text-red-600/85">
+        <p className="flex justify-between tabular-nums">
+          <span>Nejlepší kolo</span>
+          <span>{formatTime(Math.min(...lapTimesMs))}</span>
+        </p>
+        {isNewRecord ? (
+          <p className="stamp mx-auto mt-2 -mb-2 w-max rounded-md border-4 border-red-600/85 px-3 py-1 font-sans text-2xl font-black text-red-600/85">
             Nový rekord
           </p>
+        ) : (
+          <>
+            <p className="flex justify-between tabular-nums">
+              <span>Rekord na kolo</span>
+              <span>{formatTime(bestLapMs ?? 0)}</span>
+            </p>
+            <p className="mt-2 text-center">Děkujeme, přijeďte zas.</p>
+          </>
         )}
       </div>
 

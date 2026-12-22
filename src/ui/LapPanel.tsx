@@ -8,20 +8,32 @@ export function LapPanel() {
   );
   const lapTime = useGameStore((s) => formatTime(s.lapTimeMs, 1));
   const bestLapMs = useGameStore((s) => s.bestLapMs);
+  const place = useGameStore((s) => s.place);
 
   return (
-    <div className="rounded-xl bg-slate-900/75 px-4 py-2 backdrop-blur-sm">
-      <p className="text-sm font-semibold text-slate-200">
-        Kolo {lap}/{totalLaps}
+    <div className="flex items-center gap-4 rounded-xl bg-slate-900/75 px-4 py-2 backdrop-blur-sm">
+      <p className="text-center text-xs text-slate-300">
+        <span
+          key={place}
+          className="count-pop block text-5xl leading-none font-black text-amber-300 tabular-nums"
+        >
+          {place}.
+        </span>{' '}
+        místo
       </p>
-      <p className="text-3xl leading-tight font-black text-white tabular-nums">
-        {lapTime}
-      </p>
-      {bestLapMs !== null && (
-        <p className="text-xs text-slate-300 tabular-nums">
-          Rekord {formatTime(bestLapMs)}
+      <div>
+        <p className="text-sm font-semibold text-slate-200">
+          Kolo {lap}/{totalLaps}
         </p>
-      )}
+        <p className="text-3xl leading-tight font-black text-white tabular-nums">
+          {lapTime}
+        </p>
+        {bestLapMs !== null && (
+          <p className="text-xs text-slate-300 tabular-nums">
+            Rekord {formatTime(bestLapMs)}
+          </p>
+        )}
+      </div>
     </div>
   );
 }

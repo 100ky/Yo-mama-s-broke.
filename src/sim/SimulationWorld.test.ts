@@ -10,14 +10,16 @@ import {
 import type { CarSnapshot, WorldSnapshot } from './types';
 
 const track = createTrack(LIVING_ROOM_TRACK);
+const sprint = createTrack({ ...LIVING_ROOM_TRACK, laps: 1 });
 const FULL_THROTTLE = { throttle: 1, steer: 0, drift: false };
 const IDLE = { throttle: 0, steer: 0, drift: false };
 
 async function withWorld(
   run: (world: SimulationWorld) => void,
   carIds = ['solo'],
+  onTrack = track,
 ): Promise<void> {
-  const world = await SimulationWorld.create(track, carIds);
+  const world = await SimulationWorld.create(onTrack, carIds);
   try {
     run(world);
   } finally {
@@ -211,11 +213,11 @@ describe('SimulationWorld with more cars', () => {
 
   it('keeps the finishing order even when the winner stops', async () => {
     const hasFinished = ({ lapTimesMs }: CarSnapshot) =>
-      lapTimesMs.length === track.laps;
+      lapTimesMs.length === sprint.laps;
     await withWorld(
       (world) => {
         let latest = skipCountdown(world);
-        while (latest.race.timeMs < 120_000) {
+        while (latest.race.timeMs < 60_000) {
           const [quick, slow] = latest.cars;
           if (hasFinished(slow) && slow.progress > quick.progress + 5) break;
           latest = world.step([
@@ -230,6 +232,7 @@ describe('SimulationWorld with more cars', () => {
         expect(placesOf(latest)).toEqual([1, 2]);
       },
       ['quick', 'slow'],
+      sprint,
     );
   });
 });

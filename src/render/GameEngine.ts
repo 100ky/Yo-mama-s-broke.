@@ -3,17 +3,19 @@ import * as THREE from 'three';
 import type { InputManager } from '../input/InputManager';
 import { LocalSession } from '../session/LocalSession';
 import type { SessionDriver } from '../session/SessionDriver';
+import { getStandings } from '../sim/standings';
 import { createTrack } from '../sim/track';
 import {
-  type CarSnapshot,
   FIXED_DT,
   MAX_FRAME_DT,
-  type RaceSnapshot,
+  PLAYER_CAR_ID,
+  type WorldSnapshot,
 } from '../sim/types';
 import { useGameStore } from '../store/gameStore';
-import { CarVisualRig } from './CarVisualRig';
+import type { CarVisualRig } from './CarVisualRig';
 import { RoomBuilder } from './RoomBuilder';
 import { TrackBuilder } from './TrackBuilder';
+import { createToyRig } from './toys/createToyRig';
 
 const TELEMETRY_INTERVAL_MS = 100;
 const SHADOW_MAP_SIZE = 1024;
@@ -45,7 +47,9 @@ export class GameEngine {
   private readonly scene: THREE.Scene;
   private readonly camera: THREE.PerspectiveCamera;
   private readonly sunLight: THREE.DirectionalLight;
-  private readonly carRig: CarVisualRig;
+  /** One toy for every car, in the order of snapshot.cars. */
+  private readonly rigs: readonly CarVisualRig[];
+  private readonly playerIndex: number;
   private readonly trackBuilder: TrackBuilder;
   private readonly room: RoomBuilder;
   private readonly session: SessionDriver;
@@ -70,6 +74,7 @@ export class GameEngine {
   private shownCountdown = 0;
   private raceId = 0;
   private reportedLaps = 0;
+  private reportedFinishers = 0;
   private cameraNeedsSnap = true;
   private frameTimeAvgMs = 16.67;
   private currentDpr = 1;
@@ -83,8 +88,9 @@ export class GameEngine {
   constructor(host: HTMLElement, inputManager: InputManager) {
     this.host = host;
     this.inputManager = inputManager;
-    const track = createTrack(useGameStore.getState().track);
-    this.session = new LocalSession(track);
+    const { track: definition, racers } = useGameStore.getState();
+    const track = createTrack(definition);
+    this.session = new LocalSession(track, racers);
 
     this.maxDpr = readMaxDpr();
     this.currentDpr = this.maxDpr;
@@ -130,8 +136,11 @@ export class GameEngine {
     this.trackBuilder = new TrackBuilder(track);
     this.scene.add(this.trackBuilder.root);
 
-    this.carRig = new CarVisualRig();
-    this.scene.add(this.carRig.root);
+    this.rigs = racers.map(({ toy }) => createToyRig(toy));
+    this.playerIndex = racers.findIndex(({ id }) => id === PLAYER_CAR_ID);
+    for (const { root } of this.rigs) {
+      this.scene.add(root);
+    }
 
     this.handleResize = () => {
       const width = this.host.clientWidth;
@@ -170,12 +179,6 @@ export class GameEngine {
     if (this.disposed) {
       this.session.dispose();
       return;
-    }
-
-    const snap = this.session.getCurrentSnapshot();
-    const car = snap.cars[0];
-    if (car) {
-      this.carRig.syncFromSnapshot(car, car, 1);
     }
 
     if (import.meta.env.DEV) {
@@ -248,10 +251,11 @@ export class GameEngine {
       this.session.restart();
       this.accumulator = 0;
       this.reportedLaps = 0;
+      this.reportedFinishers = 0;
       this.cameraNeedsSnap = true;
     }
 
-    // The car keeps rolling behind the results
+    // The race goes on behind the results
     if (phase === 'racing' || phase === 'finished') {
       this.accumulator += clampedDt;
       while (this.accumulator >= FIXED_DT) {
@@ -261,45 +265,42 @@ export class GameEngine {
       }
     }
 
-    const prevCar = this.session.getPreviousSnapshot().cars[0];
-    const currCar = this.session.getCurrentSnapshot().cars[0];
+    const prev = this.session.getPreviousSnapshot();
+    const curr = this.session.getCurrentSnapshot();
     const alpha = this.accumulator / FIXED_DT;
-
-    if (prevCar && currCar) {
-      this.carRig.syncFromSnapshot(prevCar, currCar, alpha);
-
-      const yaw = this.carRig.root.rotation.y;
-      const sinY = Math.sin(yaw);
-      const cosY = Math.cos(yaw);
-
-      this.cameraTargetPos.set(
-        this.carRig.root.position.x + sinY * 10.5,
-        this.carRig.root.position.y + 5.2,
-        this.carRig.root.position.z + cosY * 10.5,
-      );
-      this.camera.position.lerp(
-        this.cameraTargetPos,
-        this.cameraNeedsSnap
-          ? 1
-          : 1 - Math.exp(-CAMERA_FOLLOW_RATE * clampedDt),
-      );
-      this.cameraNeedsSnap = false;
-
-      this.cameraLookAt.set(
-        this.carRig.root.position.x - sinY * 2.5,
-        this.carRig.root.position.y + 1.0,
-        this.carRig.root.position.z - cosY * 2.5,
-      );
-      this.camera.lookAt(this.cameraLookAt);
-
-      this.shadowFocus.set(
-        this.carRig.root.position.x - sinY * SHADOW_LEAD,
-        this.carRig.root.position.y,
-        this.carRig.root.position.z - cosY * SHADOW_LEAD,
-      );
-      this.aimSun(this.shadowFocus);
-      this.reportRace(nowMs, currCar, this.session.getCurrentSnapshot().race);
+    for (let i = 0; i < this.rigs.length; i += 1) {
+      this.rigs[i].syncFromSnapshot(prev.cars[i], curr.cars[i], alpha);
     }
+
+    const { position, rotation } = this.rigs[this.playerIndex].root;
+    const sinY = Math.sin(rotation.y);
+    const cosY = Math.cos(rotation.y);
+
+    this.cameraTargetPos.set(
+      position.x + sinY * 10.5,
+      position.y + 5.2,
+      position.z + cosY * 10.5,
+    );
+    this.camera.position.lerp(
+      this.cameraTargetPos,
+      this.cameraNeedsSnap ? 1 : 1 - Math.exp(-CAMERA_FOLLOW_RATE * clampedDt),
+    );
+    this.cameraNeedsSnap = false;
+
+    this.cameraLookAt.set(
+      position.x - sinY * 2.5,
+      position.y + 1.0,
+      position.z - cosY * 2.5,
+    );
+    this.camera.lookAt(this.cameraLookAt);
+
+    this.shadowFocus.set(
+      position.x - sinY * SHADOW_LEAD,
+      position.y,
+      position.z - cosY * SHADOW_LEAD,
+    );
+    this.aimSun(this.shadowFocus);
+    this.reportRace(nowMs, curr);
 
     this.renderer.render(this.scene, this.camera);
     this.stats?.update();
@@ -327,19 +328,28 @@ export class GameEngine {
     this.sunLight.position.copy(target.position).add(SUN_OFFSET);
   }
 
-  /** Laps, the finish and the countdown go out at once, the rest at 10 Hz. */
-  private reportRace(
-    nowMs: number,
-    car: CarSnapshot,
-    race: RaceSnapshot,
-  ): void {
+  /** Laps, results and the countdown go out at once, the rest at 10 Hz. */
+  private reportRace(nowMs: number, snapshot: WorldSnapshot): void {
     const store = useGameStore.getState();
+    const { race, cars } = snapshot;
+    const car = cars[this.playerIndex];
     const { lapTimesMs } = car;
 
     if (lapTimesMs.length > this.reportedLaps) {
       store.completeLap(lapTimesMs[this.reportedLaps]);
       this.reportedLaps += 1;
-      if (this.reportedLaps === race.totalLaps) store.finishRace();
+    }
+
+    // The results open after the player's last lap and grow as others arrive
+    if (this.reportedLaps === race.totalLaps) {
+      let finishers = 0;
+      for (const other of cars) {
+        if (other.lapTimesMs.length >= race.totalLaps) finishers += 1;
+      }
+      if (finishers !== this.reportedFinishers) {
+        this.reportedFinishers = finishers;
+        store.finishRace(getStandings(snapshot));
+      }
     }
 
     const countdown = Math.ceil(race.countdownTicks * FIXED_DT);
@@ -362,6 +372,7 @@ export class GameEngine {
       fps: Math.round(1000 / Math.max(1, this.frameTimeAvgMs)),
       countdown,
       lapTimeMs,
+      place: car.place,
       isWrongWay: car.isWrongWay,
     });
   }
@@ -381,7 +392,9 @@ export class GameEngine {
       this.stats = null;
     }
 
-    this.carRig.dispose();
+    for (const rig of this.rigs) {
+      rig.dispose();
+    }
     this.trackBuilder.dispose();
     this.room.dispose();
 

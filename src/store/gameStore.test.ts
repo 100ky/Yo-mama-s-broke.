@@ -42,3 +42,20 @@ describe('lap records', () => {
     expect(store().isNewRecord).toBe(false);
   });
 });
+
+describe('results', () => {
+  it('are gone when another race starts', () => {
+    store().startRace();
+    useGameStore.setState({ place: 1 });
+    store().finishRace([{ id: 'duck', totalMs: 60_000 }]);
+    expect(store().phase).toBe('finished');
+    expect(store().standings).toHaveLength(1);
+
+    store().startRace();
+    expect(store()).toMatchObject({
+      phase: 'racing',
+      standings: [],
+      place: store().racers.length,
+    });
+  });
+});
