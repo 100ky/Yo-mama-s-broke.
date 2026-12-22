@@ -39,7 +39,7 @@ describe('LIVING_ROOM_TRACK', () => {
   it('is straight around the start line', () => {
     const gridAndRunOff = samples.filter((_, i) => {
       const distance = i * spacing;
-      return distance < 25 || distance > track.length - 12;
+      return distance < 25 || distance > track.length - 20;
     });
     expect(gridAndRunOff.every((sample) => sample.curvature === 0)).toBe(true);
   });

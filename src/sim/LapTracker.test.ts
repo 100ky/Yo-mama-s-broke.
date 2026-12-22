@@ -86,10 +86,11 @@ describe('LapTracker', () => {
     expect(runner.tracker.isWrongWay).toBe(false);
   });
 
-  it('stops counting after the last lap', () => {
+  it('counts the distance but no laps after the finish', () => {
     const runner = new CentrelineRunner(0);
     runner.drive(length * (laps + 1) + 5);
     expect(runner.tracker.isFinished).toBe(true);
     expect(runner.tracker.lapTimesMs).toHaveLength(laps);
+    expect(runner.tracker.progress).toBeCloseTo(length * (laps + 1) + 5, 0);
   });
 });

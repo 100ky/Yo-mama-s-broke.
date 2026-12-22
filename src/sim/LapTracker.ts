@@ -16,13 +16,14 @@ export class LapTracker {
   progress: number;
   lapTimesMs: readonly number[] = [];
   isWrongWay = false;
+  /** When the current lap started; the total time once the car has finished. */
+  lapStartMs = 0;
 
   private readonly track: Track;
   private position: TrackPosition;
   /** Forward crossings of the start line minus the backward ones. */
   private crossings: number;
   private furthestProgress: number;
-  private lapStartMs = 0;
 
   constructor(track: Track, x: number, z: number) {
     this.track = track;
@@ -36,10 +37,12 @@ export class LapTracker {
     return this.lapTimesMs.length >= this.track.laps;
   }
 
+  get lateral(): number {
+    return this.position.lateral;
+  }
+
   /** Call once per tick with the time since GO at the end of that tick. */
   update(x: number, z: number, raceTimeMs: number): void {
-    if (this.isFinished) return;
-
     const { length } = this.track;
     const next = locateOnTrack(this.track, x, z, this.position.segment);
     const step = next.distance - this.position.distance;
@@ -49,6 +52,8 @@ export class LapTracker {
 
     const previousProgress = this.progress;
     this.progress = this.crossings * length + next.distance;
+    // Finished cars keep driving, only their laps no longer count
+    if (this.isFinished) return;
     const moved = this.progress - previousProgress;
 
     this.furthestProgress = Math.max(this.furthestProgress, this.progress);

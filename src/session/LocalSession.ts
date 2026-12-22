@@ -1,6 +1,12 @@
+import { BotController, type BotSkill } from '../sim/BotController';
+import type { RacerDefinition } from '../sim/racers';
 import { SimulationWorld } from '../sim/SimulationWorld';
 import type { Track } from '../sim/track';
-import type { InputCommand, WorldSnapshot } from '../sim/types';
+import {
+  type InputCommand,
+  PLAYER_CAR_ID,
+  type WorldSnapshot,
+} from '../sim/types';
 import type { SessionDriver } from './SessionDriver';
 
 const EMPTY_SNAPSHOT: WorldSnapshot = {
@@ -9,33 +15,55 @@ const EMPTY_SNAPSHOT: WorldSnapshot = {
   cars: [],
 };
 
+/** Drives the player's car after the finish. */
+const CO_DRIVER: BotSkill = { pace: 25, lane: 0 };
+
+/** Race of one local player against bots. */
 export class LocalSession implements SessionDriver {
   private readonly track: Track;
+  private readonly racers: readonly RacerDefinition[];
+  private readonly playerIndex: number;
   private readonly seed: number;
+  private races = 0;
   private world: SimulationWorld | null = null;
+  private bots: readonly BotController[] = [];
   private prevSnapshot = EMPTY_SNAPSHOT;
   private currSnapshot = EMPTY_SNAPSHOT;
 
-  constructor(track: Track, seed = 1) {
+  constructor(track: Track, racers: readonly RacerDefinition[], seed = 1) {
     this.track = track;
+    this.racers = racers;
+    this.playerIndex = racers.findIndex(({ id }) => id === PLAYER_CAR_ID);
     this.seed = seed;
   }
 
   async init(): Promise<void> {
     if (this.world) return;
-    this.world = await SimulationWorld.create(this.track, this.seed);
-    this.showInitialSnapshot(this.world);
+    const carIds = this.racers.map(({ id }) => id);
+    this.lineUp(await SimulationWorld.create(this.track, carIds, this.seed));
   }
 
   restart(): void {
     if (!this.world) {
       throw new Error('LocalSession.restart() called before init()');
     }
-    this.world = this.world.restart();
-    this.showInitialSnapshot(this.world);
+    this.lineUp(this.world.restart());
   }
 
-  private showInitialSnapshot(world: SimulationWorld): void {
+  private lineUp(world: SimulationWorld): void {
+    this.world = world;
+    // Other seeds every time, so that no two races are the same
+    this.bots = this.racers.map(({ bot }, i) => {
+      const seed = this.seed + this.races * this.racers.length + i;
+      return new BotController(
+        this.track,
+        bot ?? CO_DRIVER,
+        seed,
+        i,
+        this.playerIndex,
+      );
+    });
+    this.races += 1;
     this.prevSnapshot = world.getSnapshot();
     this.currSnapshot = this.prevSnapshot;
   }
@@ -44,8 +72,14 @@ export class LocalSession implements SessionDriver {
     if (!this.world) {
       throw new Error('LocalSession.step() called before init()');
     }
-    this.prevSnapshot = this.currSnapshot;
-    this.currSnapshot = this.world.step(localInput);
+    const snapshot = this.currSnapshot;
+    const player = snapshot.cars[this.playerIndex];
+    const hasFinished = player.lapTimesMs.length >= snapshot.race.totalLaps;
+    const inputs = this.bots.map((bot, i) =>
+      i === this.playerIndex && !hasFinished ? localInput : bot.drive(snapshot),
+    );
+    this.prevSnapshot = snapshot;
+    this.currSnapshot = this.world.step(inputs);
     return this.currSnapshot;
   }
 
