@@ -26,6 +26,9 @@ export interface InputCommand {
   useItem: boolean;
 }
 
+/** What steers a car: the same for a player, a bot and later a remote player. */
+export type CarInput = Pick<InputCommand, 'throttle' | 'steer' | 'drift'>;
+
 export interface CarSnapshot {
   id: string;
   position: Vec3;
@@ -36,8 +39,12 @@ export interface CarSnapshot {
   isGrounded: boolean;
   /** Bitmask of detached visual parts for future damage sync */
   damageMask: number;
-  /** Centreline distance past the start line [m], negative on the grid. Ranks cars. */
+  /** Centreline distance past the start line [m], negative on the grid. */
   progress: number;
+  /** Distance from the centreline [m], positive to the right of it. */
+  lateral: number;
+  /** 1 for the leader; finished cars stay in the order they finished in. */
+  place: number;
   /** Completed laps [ms]; the car has finished once it has race.totalLaps of them. */
   lapTimesMs: readonly number[];
   isWrongWay: boolean;

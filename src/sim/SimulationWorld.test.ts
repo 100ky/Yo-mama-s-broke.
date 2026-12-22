@@ -1,17 +1,23 @@
 import { describe, expect, it } from 'vitest';
 import { createPrng } from './prng';
 import { COUNTDOWN_TICKS, SimulationWorld } from './SimulationWorld';
-import { createTrack, LIVING_ROOM_TRACK, locateOnTrack } from './track';
+import {
+  createTrack,
+  LIVING_ROOM_TRACK,
+  locateOnTrack,
+  offsetFromCentre,
+} from './track';
 import type { CarSnapshot, WorldSnapshot } from './types';
 
 const track = createTrack(LIVING_ROOM_TRACK);
 const FULL_THROTTLE = { throttle: 1, steer: 0, drift: false };
+const IDLE = { throttle: 0, steer: 0, drift: false };
 
 async function withWorld(
   run: (world: SimulationWorld) => void,
-  seed = 123,
+  carIds = ['solo'],
 ): Promise<void> {
-  const world = await SimulationWorld.create(track, seed);
+  const world = await SimulationWorld.create(track, carIds);
   try {
     run(world);
   } finally {
@@ -21,17 +27,19 @@ async function withWorld(
 
 function skipCountdown(world: SimulationWorld): WorldSnapshot {
   let latest = world.getSnapshot();
+  const inputs = latest.cars.map(() => IDLE);
   while (latest.race.countdownTicks > 0) {
-    latest = world.step({ throttle: 0, steer: 0, drift: false });
+    latest = world.step(inputs);
   }
   return latest;
 }
 
 /** Flat-out driver that aims at a point ahead and drifts through sharp bends. */
-function autopilot(car: CarSnapshot) {
+function autopilot(car: CarSnapshot, lane = 0) {
   const { x, z } = car.position;
   const { segment } = locateOnTrack(track, x, z);
-  const target = track.samples[(segment + 5) % track.samples.length];
+  const ahead = track.samples[(segment + 5) % track.samples.length];
+  const target = offsetFromCentre(ahead, lane);
   const turn = Math.atan2(x - target.x, z - target.z) - car.yaw;
   const error = Math.atan2(Math.sin(turn), Math.cos(turn));
   return { throttle: 1, steer: -error * 3, drift: Math.abs(error) > 0.35 };
@@ -58,12 +66,12 @@ describe('SimulationWorld', () => {
 
       let latest = initial;
       for (let i = 0; i < COUNTDOWN_TICKS; i += 1) {
-        latest = world.step(FULL_THROTTLE);
+        latest = world.step([FULL_THROTTLE]);
       }
       expect(latest.race).toMatchObject({ countdownTicks: 0, timeMs: 0 });
       expect(latest.cars[0].progress).toBeCloseTo(initial.cars[0].progress, 3);
 
-      latest = world.step(FULL_THROTTLE);
+      latest = world.step([FULL_THROTTLE]);
       expect(latest.race.timeMs).toBeGreaterThan(0);
       expect(latest.cars[0].speed).toBeGreaterThan(0);
     });
@@ -74,7 +82,7 @@ describe('SimulationWorld', () => {
       const initial = skipCountdown(world);
       let latest = initial;
       for (let i = 0; i < 60; i += 1) {
-        latest = world.step(FULL_THROTTLE);
+        latest = world.step([FULL_THROTTLE]);
       }
 
       const car = latest.cars[0];
@@ -89,33 +97,32 @@ describe('SimulationWorld', () => {
       const initial = skipCountdown(world);
       let latest = initial;
       for (let i = 0; i < 45; i += 1) {
-        latest = world.step({ throttle: 1, steer: 1, drift: false });
+        latest = world.step([{ throttle: 1, steer: 1, drift: false }]);
       }
       expect(latest.cars[0].yaw).toBeLessThan(initial.cars[0].yaw - 0.3);
     });
   });
 
-  it('runs a whole race and lets the car roll to a stop', async () => {
+  it('counts no more laps once the race is over', async () => {
     await withWorld((world) => {
       let latest = skipCountdown(world);
       while (
         latest.cars[0].lapTimesMs.length < track.laps &&
         latest.race.timeMs < 120_000
       ) {
-        latest = world.step(autopilot(latest.cars[0]));
+        latest = world.step([autopilot(latest.cars[0])]);
       }
 
-      const { lapTimesMs } = latest.cars[0];
+      const { lapTimesMs, progress } = latest.cars[0];
       expect(lapTimesMs).toHaveLength(track.laps);
       for (const lapMs of lapTimesMs) {
         expect(lapMs).toBeGreaterThan(15_000);
         expect(lapMs).toBeLessThan(25_000);
       }
 
-      for (let i = 0; i < 180; i += 1) {
-        latest = world.step(FULL_THROTTLE);
+      while (latest.cars[0].progress < progress + track.length) {
+        latest = world.step([autopilot(latest.cars[0])]);
       }
-      expect(latest.cars[0].speed).toBeLessThan(0.5);
       expect(latest.cars[0].lapTimesMs).toBe(lapTimesMs);
     });
   });
@@ -132,21 +139,21 @@ describe('SimulationWorld', () => {
             drift: prng.next() < 0.4,
           };
           for (let tick = 0; tick < 20; tick += 1) {
-            const { x, z } = world.step(input).cars[0].position;
+            const { x, z } = world.step([input]).cars[0].position;
             const { lateral } = locateOnTrack(track, x, z);
             expect(Math.abs(lateral)).toBeLessThan(track.roadHalfWidth);
           }
         }
-      }, seed);
+      });
     }
   });
 
   it('replays the same race after a restart', async () => {
-    let world = await SimulationWorld.create(track, 7);
+    let world = await SimulationWorld.create(track, ['solo'], 7);
     const race = (): WorldSnapshot => {
       let latest = skipCountdown(world);
       for (let i = 0; i < 600; i += 1) {
-        latest = world.step(autopilot(latest.cars[0]));
+        latest = world.step([autopilot(latest.cars[0])]);
       }
       return latest;
     };
@@ -159,5 +166,70 @@ describe('SimulationWorld', () => {
     } finally {
       world.dispose();
     }
+  });
+});
+
+describe('SimulationWorld with more cars', () => {
+  const placesOf = ({ cars }: WorldSnapshot) => cars.map(({ place }) => place);
+  const distance = (a: CarSnapshot, b: CarSnapshot) =>
+    Math.hypot(a.position.x - b.position.x, a.position.z - b.position.z);
+
+  it('lines them up on the road, the first one in front', async () => {
+    await withWorld(
+      (world) => {
+        const { cars } = world.getSnapshot();
+        expect(cars.map(({ id }) => id)).toEqual(['a', 'b', 'c', 'd']);
+        expect(cars.map(({ place }) => place)).toEqual([1, 2, 3, 4]);
+        cars.forEach((car, i) => {
+          expect(car.progress).toBeLessThan(0);
+          expect(Math.abs(car.lateral)).toBeLessThan(track.roadHalfWidth - 1);
+          for (const other of cars.slice(i + 1)) {
+            expect(distance(car, other)).toBeGreaterThan(4);
+          }
+        });
+      },
+      ['a', 'b', 'c', 'd'],
+    );
+  });
+
+  it('lets a car push another one but not drive through it', async () => {
+    await withWorld(
+      (world) => {
+        let latest = skipCountdown(world);
+        let topSpeed = 0;
+        for (let i = 0; i < 120; i += 1) {
+          latest = world.step([IDLE, IDLE, FULL_THROTTLE]);
+          topSpeed = Math.max(topSpeed, latest.cars[0].speed);
+          expect(distance(latest.cars[0], latest.cars[2])).toBeGreaterThan(2);
+        }
+        expect(topSpeed).toBeGreaterThan(5);
+        expect(latest.cars[1].speed).toBeLessThan(0.1);
+      },
+      ['pushed', 'bystander', 'pusher'],
+    );
+  });
+
+  it('keeps the finishing order even when the winner stops', async () => {
+    const hasFinished = ({ lapTimesMs }: CarSnapshot) =>
+      lapTimesMs.length === track.laps;
+    await withWorld(
+      (world) => {
+        let latest = skipCountdown(world);
+        while (latest.race.timeMs < 120_000) {
+          const [quick, slow] = latest.cars;
+          if (hasFinished(slow) && slow.progress > quick.progress + 5) break;
+          latest = world.step([
+            hasFinished(quick) ? IDLE : autopilot(quick, -2.5),
+            { ...autopilot(slow, 2.5), throttle: slow.speed < 20 ? 1 : 0 },
+          ]);
+        }
+
+        const [quick, slow] = latest.cars;
+        expect(quick.speed).toBeLessThan(0.5);
+        expect(slow.progress).toBeGreaterThan(quick.progress);
+        expect(placesOf(latest)).toEqual([1, 2]);
+      },
+      ['quick', 'slow'],
+    );
   });
 });
