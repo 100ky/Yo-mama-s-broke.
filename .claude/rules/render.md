@@ -11,7 +11,7 @@ paths:
 - **WebGL 2 základ:** Používej `THREE.WebGLRenderer` a vestavěné materiály bez `onBeforeCompile` GLSL hacků, aby zůstal snadný budoucí přechod na WebGPU.
 - **Zakázaná / odstraněná API:** Nikdy nepoužívej `THREE.Clock` (místo něj `performance.now()`) ani `THREE.PCFSoftShadowMap` (odstraněno v r186; použij `THREE.PCFShadowMap`).
 - **Mobilní rozpočty:**
-  - Strop DPR: `window.innerWidth < 768 ? 1.5 : 2.0` + adaptivní snižování při poklesu FPS.
+  - Strop DPR: `Math.min(window.devicePixelRatio, matchMedia('(pointer: coarse)').matches ? 1.5 : 2.0)` (mobil nepoznávej podle šířky okna, na šířku má přes 768 px) + adaptivní snižování při poklesu FPS.
   - Cíl: `≤ 100` draw calls, `≤ 65k` viditelných trojúhelníků, textury `≤ 1024 px` (ideálně paleta 256–512 px).
   - Bez stínů na `PointLight` (pouze `HemisphereLight` + 1 `DirectionalLight` s těsnou stínovou kamerou).
 - **Bez GC pauz v loopu:** Nevytvářej `new THREE.Vector3()`, `new THREE.Quaternion()` ani pole v render smyčce — předalokuj pomocné objekty na instanci.

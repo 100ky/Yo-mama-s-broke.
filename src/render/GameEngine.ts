@@ -26,6 +26,17 @@ const SUN_OFFSET = new THREE.Vector3(72, 120, 30);
 const HAZE_COLOR = 0xd2b98e;
 /** Camera catch-up rate [1/s]; the same feel at 60 and 240 Hz. */
 const CAMERA_FOLLOW_RATE = 7.7;
+const MAX_DPR_TOUCH = 1.5;
+const MAX_DPR_DESKTOP = 2.0;
+
+/** Phones are wider than 768 px in landscape, so the pointer tells them apart. */
+function readMaxDpr(): number {
+  const isTouch = window.matchMedia('(pointer: coarse)').matches;
+  return Math.min(
+    window.devicePixelRatio,
+    isTouch ? MAX_DPR_TOUCH : MAX_DPR_DESKTOP,
+  );
+}
 
 export class GameEngine {
   private readonly host: HTMLElement;
@@ -75,7 +86,7 @@ export class GameEngine {
     const track = createTrack(useGameStore.getState().track);
     this.session = new LocalSession(track);
 
-    this.maxDpr = window.innerWidth < 768 ? 1.5 : 2.0;
+    this.maxDpr = readMaxDpr();
     this.currentDpr = this.maxDpr;
 
     this.renderer = new THREE.WebGLRenderer({
@@ -125,8 +136,13 @@ export class GameEngine {
     this.handleResize = () => {
       const width = this.host.clientWidth;
       const height = Math.max(1, this.host.clientHeight);
-      this.maxDpr = window.innerWidth < 768 ? 1.5 : 2.0;
-      this.currentDpr = Math.min(this.currentDpr, this.maxDpr);
+      const maxDpr = readMaxDpr();
+      // Full quality follows the window to a sharper monitor, a lowered DPR stays
+      this.currentDpr =
+        this.currentDpr === this.maxDpr
+          ? maxDpr
+          : Math.min(this.currentDpr, maxDpr);
+      this.maxDpr = maxDpr;
       this.renderer.setPixelRatio(this.currentDpr);
       this.renderer.setSize(width, height);
       this.camera.aspect = width / height;
