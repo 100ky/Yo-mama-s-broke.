@@ -16,6 +16,7 @@ const car = (
   steer: 0,
   isDrifting: false,
   isGrounded: true,
+  impact: 0,
   damageMask: 0,
   progress: 0,
   lateral: 0,

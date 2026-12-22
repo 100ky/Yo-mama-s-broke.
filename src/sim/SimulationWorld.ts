@@ -54,6 +54,8 @@ const DRIFT_TURN_BONUS = 1.45;
 const NORMAL_GRIP = 10.5;
 const DRIFT_GRIP = 2.8;
 const RAYCAST_MARGIN = 0.35;
+/** Damping and floor friction take less than this from a free car [m/s]. */
+const MIN_IMPACT = 0.25;
 
 interface CarEntity {
   id: string;
@@ -63,6 +65,7 @@ interface CarEntity {
   steer: number;
   isDrifting: boolean;
   isGrounded: boolean;
+  impact: number;
   damageMask: number;
   laps: LapTracker;
 }
@@ -194,6 +197,7 @@ export class SimulationWorld {
       steer: 0,
       isDrifting: false,
       isGrounded: true,
+      impact: 0,
       damageMask: 0,
       laps: new LapTracker(this.track, x, z),
     };
@@ -205,14 +209,19 @@ export class SimulationWorld {
       this.driveCar(car, inputs[i]);
     });
 
+    const intended = this.cars.map(({ body }) => body.linvel());
     this.world.timestep = FIXED_DT;
     this.world.step();
     this.tick += 1;
 
-    for (const { body, laps } of this.cars) {
-      const { x, z } = body.translation();
-      laps.update(x, z, this.getRaceTimeMs());
-    }
+    this.cars.forEach((car, i) => {
+      const { x, z } = car.body.translation();
+      car.laps.update(x, z, this.getRaceTimeMs());
+
+      const vel = car.body.linvel();
+      const impact = Math.hypot(vel.x - intended[i].x, vel.z - intended[i].z);
+      car.impact = impact < MIN_IMPACT ? 0 : impact;
+    });
 
     return this.getSnapshot();
   }
@@ -339,6 +348,7 @@ export class SimulationWorld {
         steer: car.steer,
         isDrifting: car.isDrifting,
         isGrounded: car.isGrounded,
+        impact: car.impact,
         damageMask: car.damageMask,
         progress: car.laps.progress,
         lateral: car.laps.lateral,

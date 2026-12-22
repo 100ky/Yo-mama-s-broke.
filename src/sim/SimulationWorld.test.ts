@@ -150,6 +150,24 @@ describe('SimulationWorld', () => {
     }
   });
 
+  it('reports hits into the wall, but not free driving', async () => {
+    await withWorld((world) => {
+      skipCountdown(world);
+      for (let i = 0; i < 90; i += 1) {
+        expect(world.step([FULL_THROTTLE]).cars[0].impact).toBe(0);
+      }
+      const intoTheWall = { ...FULL_THROTTLE, steer: 0.4 };
+      const impacts = Array.from(
+        { length: 60 },
+        () => world.step([intoTheWall]).cars[0].impact,
+      );
+      expect(Math.max(...impacts)).toBeGreaterThan(10);
+      // Leaning on the wall afterwards is a contact, but not another crash
+      expect(impacts[59]).toBeGreaterThan(0);
+      expect(impacts[59]).toBeLessThan(2);
+    });
+  });
+
   it('replays the same race after a restart', async () => {
     let world = await SimulationWorld.create(track, ['solo'], 7);
     const race = (): WorldSnapshot => {
@@ -208,6 +226,23 @@ describe('SimulationWorld with more cars', () => {
         expect(latest.cars[1].speed).toBeLessThan(0.1);
       },
       ['pushed', 'bystander', 'pusher'],
+    );
+  });
+
+  it('reports a bump to both cars in the same tick', async () => {
+    await withWorld(
+      (world) => {
+        skipCountdown(world);
+        let latest = world.step([IDLE, IDLE, FULL_THROTTLE]);
+        while (latest.cars[2].impact === 0 && latest.race.timeMs < 5000) {
+          latest = world.step([IDLE, IDLE, FULL_THROTTLE]);
+        }
+        const [hit, bystander, culprit] = latest.cars;
+        expect(culprit.impact).toBeGreaterThan(2);
+        expect(hit.impact).toBeCloseTo(culprit.impact, 0);
+        expect(bystander.impact).toBe(0);
+      },
+      ['hit', 'bystander', 'culprit'],
     );
   });
 

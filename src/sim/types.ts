@@ -37,6 +37,8 @@ export interface CarSnapshot {
   steer: number;
   isDrifting: boolean;
   isGrounded: boolean;
+  /** Speed change from hitting a wall or a car in this tick [m/s], 0 without a hit. */
+  impact: number;
   /** Bitmask of detached visual parts for future damage sync */
   damageMask: number;
   /** Centreline distance past the start line [m], negative on the grid. */

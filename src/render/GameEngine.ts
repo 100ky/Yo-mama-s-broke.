@@ -1,5 +1,6 @@
 import type Stats from 'stats-gl';
 import * as THREE from 'three';
+import type { AudioManager } from '../audio/AudioManager';
 import type { InputManager } from '../input/InputManager';
 import { LocalSession } from '../session/LocalSession';
 import type { SessionDriver } from '../session/SessionDriver';
@@ -43,6 +44,7 @@ function readMaxDpr(): number {
 export class GameEngine {
   private readonly host: HTMLElement;
   private readonly inputManager: InputManager;
+  private readonly audio: AudioManager;
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene: THREE.Scene;
   private readonly camera: THREE.PerspectiveCamera;
@@ -85,9 +87,14 @@ export class GameEngine {
   private readonly handleResize: () => void;
   private readonly handleVisibilityChange: () => void;
 
-  constructor(host: HTMLElement, inputManager: InputManager) {
+  constructor(
+    host: HTMLElement,
+    inputManager: InputManager,
+    audio: AudioManager,
+  ) {
     this.host = host;
     this.inputManager = inputManager;
+    this.audio = audio;
     const { track: definition, racers } = useGameStore.getState();
     const track = createTrack(definition);
     this.session = new LocalSession(track, racers);
@@ -260,7 +267,7 @@ export class GameEngine {
       this.accumulator += clampedDt;
       while (this.accumulator >= FIXED_DT) {
         const input = this.inputManager.sampleCommand(this.session.getTick());
-        this.session.step(input);
+        this.audio.playTick(this.session.step(input));
         this.accumulator -= FIXED_DT;
       }
     }

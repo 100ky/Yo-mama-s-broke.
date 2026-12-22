@@ -36,7 +36,7 @@ export function App() {
     audioManagerRef.current = audio;
     setInputManager(input);
 
-    const engine = new GameEngine(host, input);
+    const engine = new GameEngine(host, input, audio);
     void engine.init().then(() => {
       if (disposed) {
         engine.dispose();
