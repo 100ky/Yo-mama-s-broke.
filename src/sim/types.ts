@@ -1,4 +1,5 @@
 export const FIXED_DT = 1 / 60;
+export const TICK_MS = 1000 * FIXED_DT;
 export const MAX_FRAME_DT = 0.1;
 export const PLAYER_CAR_ID = 'player';
 
@@ -35,9 +36,23 @@ export interface CarSnapshot {
   isGrounded: boolean;
   /** Bitmask of detached visual parts for future damage sync */
   damageMask: number;
+  /** Centreline distance past the start line [m], negative on the grid. Ranks cars. */
+  progress: number;
+  /** Completed laps [ms]; the car has finished once it has race.totalLaps of them. */
+  lapTimesMs: readonly number[];
+  isWrongWay: boolean;
+}
+
+export interface RaceSnapshot {
+  totalLaps: number;
+  /** Ticks left until GO, 0 once the race is running. */
+  countdownTicks: number;
+  /** Time since GO [ms]. */
+  timeMs: number;
 }
 
 export interface WorldSnapshot {
   tick: number;
+  race: RaceSnapshot;
   cars: readonly CarSnapshot[];
 }

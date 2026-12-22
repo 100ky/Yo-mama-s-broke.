@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useGameStore } from '../store/gameStore';
 
 const PORTRAIT_QUERY = '(orientation: portrait) and (pointer: coarse)';
 
@@ -11,7 +12,12 @@ export function OrientationGuard() {
 
   useEffect(() => {
     const media = window.matchMedia(PORTRAIT_QUERY);
-    const update = () => setIsMobilePortrait(media.matches);
+    const update = () => {
+      setIsMobilePortrait(media.matches);
+      // The clock must not run while the notice covers the race
+      const { phase, togglePause } = useGameStore.getState();
+      if (media.matches && phase === 'racing') togglePause();
+    };
     update();
     media.addEventListener('change', update);
     return () => media.removeEventListener('change', update);

@@ -1,0 +1,27 @@
+import { useGameStore } from '../store/gameStore';
+import { formatTime } from './formatTime';
+
+export function LapPanel() {
+  const totalLaps = useGameStore((s) => s.track.laps);
+  const lap = useGameStore((s) =>
+    Math.min(s.lapTimesMs.length + 1, s.track.laps),
+  );
+  const lapTime = useGameStore((s) => formatTime(s.lapTimeMs, 1));
+  const bestLapMs = useGameStore((s) => s.bestLapMs);
+
+  return (
+    <div className="rounded-xl bg-slate-900/75 px-4 py-2 backdrop-blur-sm">
+      <p className="text-sm font-semibold text-slate-200">
+        Kolo {lap}/{totalLaps}
+      </p>
+      <p className="text-3xl leading-tight font-black text-white tabular-nums">
+        {lapTime}
+      </p>
+      {bestLapMs !== null && (
+        <p className="text-xs text-slate-300 tabular-nums">
+          Rekord {formatTime(bestLapMs)}
+        </p>
+      )}
+    </div>
+  );
+}

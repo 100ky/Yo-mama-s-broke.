@@ -21,3 +21,69 @@
     overscroll-behavior: none;
   }
 }
+
+@layer components {
+  /* Keeps controls clear of the notch and of the edge swipe gestures */
+  .p-safe {
+    padding: max(1.25rem, env(safe-area-inset-top))
+      max(1.25rem, env(safe-area-inset-right))
+      max(1.25rem, env(safe-area-inset-bottom))
+      max(1.25rem, env(safe-area-inset-left));
+  }
+
+  /* Readable on both the bright walls and the dark road */
+  .outlined-text {
+    -webkit-text-stroke: 0.14em #0f172a;
+    paint-order: stroke fill;
+  }
+
+  .count-pop {
+    animation: count-pop 0.35s ease-out;
+  }
+
+  /* Serrated edges of paper torn off a till, revealed line by line */
+  .receipt {
+    mask:
+      conic-gradient(from 135deg at top, #0000, #000 1deg 89deg, #0000 90deg)
+      top / 12px 51% repeat-x,
+      conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg)
+      bottom / 12px 51% repeat-x;
+    animation: receipt-print 0.9s steps(12);
+  }
+
+  .stamp {
+    transform: rotate(-4deg);
+    animation: stamp-hit 0.2s 1s ease-in backwards;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .count-pop,
+    .receipt,
+    .stamp {
+      animation: none;
+    }
+  }
+}
+
+@keyframes count-pop {
+  from {
+    transform: scale(1.6);
+    opacity: 0;
+  }
+}
+
+@keyframes receipt-print {
+  from {
+    clip-path: inset(0 0 100%);
+  }
+  to {
+    clip-path: inset(0);
+  }
+}
+
+@keyframes stamp-hit {
+  from {
+    transform: rotate(-4deg) scale(2.2);
+    opacity: 0;
+  }
+}

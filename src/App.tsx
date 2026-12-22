@@ -4,8 +4,10 @@ import { InputManager } from './input/InputManager';
 import { GameEngine } from './render/GameEngine';
 import { useGameStore } from './store/gameStore';
 import { requestPersistentStorage } from './store/saveStorage';
+import { formatTime } from './ui/formatTime';
 import { HudOverlay } from './ui/HudOverlay';
 import { OrientationGuard } from './ui/OrientationGuard';
+import { RaceResults } from './ui/RaceResults';
 import { TouchControls } from './ui/TouchControls';
 
 export function App() {
@@ -15,6 +17,8 @@ export function App() {
 
   const phase = useGameStore((s) => s.phase);
   const muted = useGameStore((s) => s.muted);
+  const trackName = useGameStore((s) => s.track.name);
+  const bestLapMs = useGameStore((s) => s.bestLapMs);
   const startRace = useGameStore((s) => s.startRace);
 
   useEffect(() => {
@@ -64,8 +68,9 @@ export function App() {
           <h1 className="text-center text-4xl font-black tracking-tight text-white sm:text-5xl">
             Yo Mama's Broke
           </h1>
-          <p className="mt-2 text-center text-sm text-slate-300">
-            MVP skeleton · Three.js + Rapier 3D + 60 Hz headless simulace
+          <p className="mt-2 text-center text-slate-200">
+            Trať {trackName}
+            {bestLapMs !== null && `, rekord na kolo ${formatTime(bestLapMs)}`}
           </p>
           <button
             type="button"
@@ -78,6 +83,7 @@ export function App() {
       )}
 
       <HudOverlay />
+      {phase === 'finished' && <RaceResults />}
       {inputManager && <TouchControls inputManager={inputManager} />}
       <OrientationGuard />
     </div>

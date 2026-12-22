@@ -3,38 +3,29 @@ import * as THREE from 'three';
 import type { InputManager } from '../input/InputManager';
 import { LocalSession } from '../session/LocalSession';
 import type { SessionDriver } from '../session/SessionDriver';
-import { FIXED_DT, MAX_FRAME_DT } from '../sim/types';
+import { createTrack } from '../sim/track';
+import {
+  type CarSnapshot,
+  FIXED_DT,
+  MAX_FRAME_DT,
+  type RaceSnapshot,
+} from '../sim/types';
 import { useGameStore } from '../store/gameStore';
 import { CarVisualRig } from './CarVisualRig';
+import { RoomBuilder } from './RoomBuilder';
+import { TrackBuilder } from './TrackBuilder';
 
 const TELEMETRY_INTERVAL_MS = 100;
 const SHADOW_MAP_SIZE = 1024;
-const SHADOW_HALF_EXTENT = 24;
-
-function createCheckerTexture(): THREE.CanvasTexture {
-  const size = 256;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d');
-  if (ctx) {
-    ctx.fillStyle = '#334155';
-    ctx.fillRect(0, 0, size, size);
-    ctx.fillStyle = '#475569';
-    const half = size / 2;
-    ctx.fillRect(0, 0, half, half);
-    ctx.fillRect(half, half, half, half);
-    ctx.strokeStyle = '#64748b';
-    ctx.lineWidth = 4;
-    ctx.strokeRect(0, 0, size, size);
-  }
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.wrapS = THREE.RepeatWrapping;
-  texture.wrapT = THREE.RepeatWrapping;
-  texture.repeat.set(30, 30);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  return texture;
-}
+const SHADOW_HALF_EXTENT = 42;
+const SHADOW_TEXEL = (SHADOW_HALF_EXTENT * 2) / SHADOW_MAP_SIZE;
+/** The shadow map is centred this far ahead of the car, where players look. */
+const SHADOW_LEAD = 22;
+/** High enough above the furniture, steep enough to keep the start sunlit. */
+const SUN_OFFSET = new THREE.Vector3(72, 120, 30);
+const HAZE_COLOR = 0xd2b98e;
+/** Camera catch-up rate [1/s]; the same feel at 60 and 240 Hz. */
+const CAMERA_FOLLOW_RATE = 7.7;
 
 export class GameEngine {
   private readonly host: HTMLElement;
@@ -44,21 +35,31 @@ export class GameEngine {
   private readonly camera: THREE.PerspectiveCamera;
   private readonly sunLight: THREE.DirectionalLight;
   private readonly carRig: CarVisualRig;
+  private readonly trackBuilder: TrackBuilder;
+  private readonly room: RoomBuilder;
   private readonly session: SessionDriver;
-  private readonly ownedGeometries: THREE.BufferGeometry[] = [];
-  private readonly ownedMaterials: THREE.Material[] = [];
-  private readonly ownedTextures: THREE.Texture[] = [];
 
   // Pre-allocated scratch vectors to avoid per-frame GC allocations
   private readonly cameraTargetPos = new THREE.Vector3();
   private readonly cameraLookAt = new THREE.Vector3();
-  private readonly dummyMatrix = new THREE.Matrix4();
+  private readonly shadowFocus = new THREE.Vector3();
+  /** World directions of the shadow map's horizontal and vertical axis. */
+  private readonly shadowRight = new THREE.Vector3(0, 1, 0)
+    .cross(SUN_OFFSET)
+    .normalize();
+  private readonly shadowUp = SUN_OFFSET.clone()
+    .cross(this.shadowRight)
+    .normalize();
 
   private stats: Stats | null = null;
   private rafId: number | null = null;
   private lastFrameTimeMs = 0;
   private accumulator = 0;
   private lastTelemetryMs = 0;
+  private shownCountdown = 0;
+  private raceId = 0;
+  private reportedLaps = 0;
+  private cameraNeedsSnap = true;
   private frameTimeAvgMs = 16.67;
   private currentDpr = 1;
   private maxDpr = 1.5;
@@ -71,7 +72,8 @@ export class GameEngine {
   constructor(host: HTMLElement, inputManager: InputManager) {
     this.host = host;
     this.inputManager = inputManager;
-    this.session = new LocalSession(1);
+    const track = createTrack(useGameStore.getState().track);
+    this.session = new LocalSession(track);
 
     this.maxDpr = window.innerWidth < 768 ? 1.5 : 2.0;
     this.currentDpr = this.maxDpr;
@@ -88,22 +90,22 @@ export class GameEngine {
     host.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x0f172a);
-    this.scene.fog = new THREE.Fog(0x0f172a, 55, 130);
+    this.scene.background = new THREE.Color(HAZE_COLOR);
+    this.scene.fog = new THREE.Fog(HAZE_COLOR, 60, 420);
 
     const aspect = host.clientWidth / Math.max(1, host.clientHeight);
-    this.camera = new THREE.PerspectiveCamera(62, aspect, 0.5, 180);
+    this.camera = new THREE.PerspectiveCamera(62, aspect, 0.5, 300);
     this.camera.position.set(0, 6.5, 11);
 
-    const hemiLight = new THREE.HemisphereLight(0xe0f2fe, 0x334155, 1.0);
+    const hemiLight = new THREE.HemisphereLight(0xfff1d8, 0x9a7650, 1.7);
     this.scene.add(hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight(0xffffff, 1.8);
-    this.sunLight.position.set(16, 26, 12);
+    this.sunLight = new THREE.DirectionalLight(0xffe3b5, 2.2);
+    this.sunLight.position.copy(SUN_OFFSET);
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.set(SHADOW_MAP_SIZE, SHADOW_MAP_SIZE);
-    this.sunLight.shadow.camera.near = 2;
-    this.sunLight.shadow.camera.far = 70;
+    this.sunLight.shadow.camera.near = 20;
+    this.sunLight.shadow.camera.far = 200;
     this.sunLight.shadow.camera.left = -SHADOW_HALF_EXTENT;
     this.sunLight.shadow.camera.right = SHADOW_HALF_EXTENT;
     this.sunLight.shadow.camera.top = SHADOW_HALF_EXTENT;
@@ -111,7 +113,11 @@ export class GameEngine {
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
-    this.buildArenaVisuals();
+    this.room = new RoomBuilder();
+    this.scene.add(this.room.root);
+
+    this.trackBuilder = new TrackBuilder(track);
+    this.scene.add(this.trackBuilder.root);
 
     this.carRig = new CarVisualRig();
     this.scene.add(this.carRig.root);
@@ -130,6 +136,9 @@ export class GameEngine {
     this.handleVisibilityChange = () => {
       if (document.hidden) {
         this.stopLoop();
+        // Nobody should come back to a race that is already moving
+        const { phase, togglePause } = useGameStore.getState();
+        if (phase === 'racing') togglePause();
       } else if (this.initialized && !this.disposed) {
         this.lastFrameTimeMs = performance.now();
         this.startLoop();
@@ -138,84 +147,6 @@ export class GameEngine {
 
     window.addEventListener('resize', this.handleResize);
     document.addEventListener('visibilitychange', this.handleVisibilityChange);
-  }
-
-  private buildArenaVisuals(): void {
-    const checkerTexture = createCheckerTexture();
-    this.ownedTextures.push(checkerTexture);
-
-    const floorGeo = new THREE.PlaneGeometry(120, 120);
-    floorGeo.rotateX(-Math.PI / 2);
-    const floorMat = new THREE.MeshStandardMaterial({
-      map: checkerTexture,
-      roughness: 0.9,
-      metalness: 0.05,
-    });
-    this.ownedGeometries.push(floorGeo);
-    this.ownedMaterials.push(floorMat);
-
-    const floor = new THREE.Mesh(floorGeo, floorMat);
-    floor.receiveShadow = true;
-    floor.matrixAutoUpdate = false;
-    floor.updateMatrix();
-    this.scene.add(floor);
-
-    const wallMat = new THREE.MeshStandardMaterial({
-      color: 0x0ea5e9,
-      roughness: 0.6,
-    });
-    this.ownedMaterials.push(wallMat);
-
-    const longWallGeo = new THREE.BoxGeometry(120, 2.5, 1);
-    const sideWallGeo = new THREE.BoxGeometry(1, 2.5, 120);
-    this.ownedGeometries.push(longWallGeo, sideWallGeo);
-
-    const wallEntries: readonly [
-      THREE.BufferGeometry,
-      number,
-      number,
-      number,
-    ][] = [
-      [longWallGeo, 0, 1.25, -60],
-      [longWallGeo, 0, 1.25, 60],
-      [sideWallGeo, -60, 1.25, 0],
-      [sideWallGeo, 60, 1.25, 0],
-    ];
-
-    for (const [geo, x, y, z] of wallEntries) {
-      const wall = new THREE.Mesh(geo, wallMat);
-      wall.position.set(x, y, z);
-      wall.receiveShadow = true;
-      wall.matrixAutoUpdate = false;
-      wall.updateMatrix();
-      this.scene.add(wall);
-    }
-
-    // Reference pylons rendered in a single draw call with InstancedMesh
-    const pylonGeo = new THREE.ConeGeometry(0.65, 1.8, 10);
-    const pylonMat = new THREE.MeshStandardMaterial({
-      color: 0xf97316,
-      roughness: 0.5,
-    });
-    this.ownedGeometries.push(pylonGeo);
-    this.ownedMaterials.push(pylonMat);
-
-    const pylonCount = 12;
-    const pylons = new THREE.InstancedMesh(pylonGeo, pylonMat, pylonCount);
-    pylons.castShadow = true;
-    pylons.receiveShadow = true;
-    for (let i = 0; i < pylonCount; i += 1) {
-      const angle = (i / pylonCount) * Math.PI * 2;
-      const radius = 22;
-      this.dummyMatrix.makeTranslation(
-        Math.cos(angle) * radius,
-        0.9,
-        Math.sin(angle) * radius,
-      );
-      pylons.setMatrixAt(i, this.dummyMatrix);
-    }
-    pylons.instanceMatrix.needsUpdate = true;
-    this.scene.add(pylons);
   }
 
   async init(): Promise<void> {
@@ -252,7 +183,7 @@ export class GameEngine {
         return;
       }
       stats.dom.style.position = 'absolute';
-      stats.dom.style.top = '12px';
+      stats.dom.style.top = '45%';
       stats.dom.style.left = '12px';
       stats.dom.style.pointerEvents = 'none';
       this.host.appendChild(stats.dom);
@@ -293,10 +224,19 @@ export class GameEngine {
       }
     }
 
-    const phase = useGameStore.getState().phase;
+    const { phase, raceId } = useGameStore.getState();
     const clampedDt = Math.min(rawDtSec, MAX_FRAME_DT);
 
-    if (phase === 'racing') {
+    if (raceId !== this.raceId) {
+      this.raceId = raceId;
+      this.session.restart();
+      this.accumulator = 0;
+      this.reportedLaps = 0;
+      this.cameraNeedsSnap = true;
+    }
+
+    // The car keeps rolling behind the results
+    if (phase === 'racing' || phase === 'finished') {
       this.accumulator += clampedDt;
       while (this.accumulator >= FIXED_DT) {
         const input = this.inputManager.sampleCommand(this.session.getTick());
@@ -321,7 +261,13 @@ export class GameEngine {
         this.carRig.root.position.y + 5.2,
         this.carRig.root.position.z + cosY * 10.5,
       );
-      this.camera.position.lerp(this.cameraTargetPos, 0.12);
+      this.camera.position.lerp(
+        this.cameraTargetPos,
+        this.cameraNeedsSnap
+          ? 1
+          : 1 - Math.exp(-CAMERA_FOLLOW_RATE * clampedDt),
+      );
+      this.cameraNeedsSnap = false;
 
       this.cameraLookAt.set(
         this.carRig.root.position.x - sinY * 2.5,
@@ -330,26 +276,78 @@ export class GameEngine {
       );
       this.camera.lookAt(this.cameraLookAt);
 
-      this.sunLight.position.set(
-        this.carRig.root.position.x + 16,
-        26,
-        this.carRig.root.position.z + 12,
+      this.shadowFocus.set(
+        this.carRig.root.position.x - sinY * SHADOW_LEAD,
+        this.carRig.root.position.y,
+        this.carRig.root.position.z - cosY * SHADOW_LEAD,
       );
-      this.sunLight.target.position.copy(this.carRig.root.position);
-      this.sunLight.target.updateMatrixWorld();
-
-      if (nowMs - this.lastTelemetryMs >= TELEMETRY_INTERVAL_MS) {
-        this.lastTelemetryMs = nowMs;
-        useGameStore.getState().setTelemetry({
-          speedKmh: Math.round(currCar.speed * 3.6),
-          isDrifting: currCar.isDrifting,
-          fps: Math.round(1000 / Math.max(1, this.frameTimeAvgMs)),
-        });
-      }
+      this.aimSun(this.shadowFocus);
+      this.reportRace(nowMs, currCar, this.session.getCurrentSnapshot().race);
     }
 
     this.renderer.render(this.scene, this.camera);
     this.stats?.update();
+  }
+
+  /**
+   * Points the shadow camera at the focus, moving it by whole shadow map texels.
+   * Otherwise the edges of static shadows shimmer while driving.
+   */
+  private aimSun(focus: THREE.Vector3): void {
+    const { target } = this.sunLight;
+    const right = focus.dot(this.shadowRight);
+    const up = focus.dot(this.shadowUp);
+    target.position
+      .copy(focus)
+      .addScaledVector(
+        this.shadowRight,
+        Math.round(right / SHADOW_TEXEL) * SHADOW_TEXEL - right,
+      )
+      .addScaledVector(
+        this.shadowUp,
+        Math.round(up / SHADOW_TEXEL) * SHADOW_TEXEL - up,
+      );
+    target.updateMatrixWorld();
+    this.sunLight.position.copy(target.position).add(SUN_OFFSET);
+  }
+
+  /** Laps, the finish and the countdown go out at once, the rest at 10 Hz. */
+  private reportRace(
+    nowMs: number,
+    car: CarSnapshot,
+    race: RaceSnapshot,
+  ): void {
+    const store = useGameStore.getState();
+    const { lapTimesMs } = car;
+
+    if (lapTimesMs.length > this.reportedLaps) {
+      store.completeLap(lapTimesMs[this.reportedLaps]);
+      this.reportedLaps += 1;
+      if (this.reportedLaps === race.totalLaps) store.finishRace();
+    }
+
+    const countdown = Math.ceil(race.countdownTicks * FIXED_DT);
+    if (
+      nowMs - this.lastTelemetryMs < TELEMETRY_INTERVAL_MS &&
+      countdown === this.shownCountdown
+    ) {
+      return;
+    }
+    this.lastTelemetryMs = nowMs;
+    this.shownCountdown = countdown;
+
+    let lapTimeMs = race.timeMs;
+    for (const lapMs of lapTimesMs) {
+      lapTimeMs -= lapMs;
+    }
+    store.setTelemetry({
+      speedKmh: Math.round(car.speed * 3.6),
+      isDrifting: car.isDrifting,
+      fps: Math.round(1000 / Math.max(1, this.frameTimeAvgMs)),
+      countdown,
+      lapTimeMs,
+      isWrongWay: car.isWrongWay,
+    });
   }
 
   dispose(): void {
@@ -368,15 +366,8 @@ export class GameEngine {
     }
 
     this.carRig.dispose();
-    for (const geo of this.ownedGeometries) {
-      geo.dispose();
-    }
-    for (const mat of this.ownedMaterials) {
-      mat.dispose();
-    }
-    for (const tex of this.ownedTextures) {
-      tex.dispose();
-    }
+    this.trackBuilder.dispose();
+    this.room.dispose();
 
     this.session.dispose();
     this.renderer.dispose();

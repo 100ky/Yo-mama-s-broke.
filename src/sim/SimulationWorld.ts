@@ -1,9 +1,12 @@
 import RAPIER from '@dimforge/rapier3d-compat';
+import { LapTracker } from './LapTracker';
 import { createPrng, type Prng } from './prng';
+import { buildWallSegments, type Track } from './track';
 import {
   type CarSnapshot,
   FIXED_DT,
   PLAYER_CAR_ID,
+  TICK_MS,
   type WorldSnapshot,
 } from './types';
 
@@ -16,7 +19,12 @@ export function ensureRapierInit(): Promise<void> {
   return rapierInitPromise;
 }
 
-const ARENA_HALF_SIZE = 60;
+/** 3 seconds */
+export const COUNTDOWN_TICKS = 180;
+/** How far behind the start line the car waits for GO [m]. */
+const GRID_DISTANCE = 8;
+
+const GROUND_MARGIN = 30;
 const WALL_HEIGHT = 2.5;
 const WALL_THICKNESS = 1;
 const CAR_RADIUS = 0.7;
@@ -42,97 +50,91 @@ interface CarEntity {
   isDrifting: boolean;
   isGrounded: boolean;
   damageMask: number;
+  laps: LapTracker;
 }
 
 export class SimulationWorld {
   readonly prng: Prng;
+  private readonly track: Track;
+  private readonly seed: number;
   private readonly world: RAPIER.World;
   private readonly playerCar: CarEntity;
   private readonly groundRay: RAPIER.Ray;
   private tick = 0;
 
-  private constructor(seed: number) {
+  private constructor(track: Track, seed: number) {
+    this.track = track;
+    this.seed = seed;
     this.prng = createPrng(seed);
     this.world = new RAPIER.World(GRAVITY);
     this.groundRay = new RAPIER.Ray(
       { x: 0, y: 0, z: 0 },
       { x: 0, y: -1, z: 0 },
     );
-    this.buildArena();
-    this.playerCar = this.spawnCar(PLAYER_CAR_ID, 0, CAR_RADIUS + 0.05, 0);
+    this.buildTrackColliders();
+    this.playerCar = this.spawnCarOnGrid(PLAYER_CAR_ID);
   }
 
-  static async create(seed = 1): Promise<SimulationWorld> {
+  static async create(track: Track, seed = 1): Promise<SimulationWorld> {
     await ensureRapierInit();
-    return new SimulationWorld(seed);
+    return new SimulationWorld(track, seed);
   }
 
-  private buildArena(): void {
+  /**
+   * Disposes this world and returns a new one with the same track and seed.
+   * Rebuilding instead of resetting fields means no state can leak into the
+   * next race.
+   */
+  restart(): SimulationWorld {
+    this.dispose();
+    return new SimulationWorld(this.track, this.seed);
+  }
+
+  private buildTrackColliders(): void {
+    const { samples } = this.track;
+    const groundHalfSize =
+      GROUND_MARGIN +
+      Math.max(
+        ...samples.map(({ x, z }) => Math.max(Math.abs(x), Math.abs(z))),
+      );
+
     const floorBody = this.world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
     const floorCollider = RAPIER.ColliderDesc.cuboid(
-      ARENA_HALF_SIZE,
+      groundHalfSize,
       0.5,
-      ARENA_HALF_SIZE,
+      groundHalfSize,
     )
       .setTranslation(0, -0.5, 0)
       .setFriction(0.1)
       .setRestitution(0);
     this.world.createCollider(floorCollider, floorBody);
 
-    const wallSpecs: readonly [
-      number,
-      number,
-      number,
-      number,
-      number,
-      number,
-    ][] = [
-      [
-        ARENA_HALF_SIZE,
+    for (const wall of buildWallSegments(this.track, WALL_THICKNESS)) {
+      const desc = RAPIER.ColliderDesc.cuboid(
+        wall.halfLength,
         WALL_HEIGHT * 0.5,
         WALL_THICKNESS * 0.5,
-        0,
-        WALL_HEIGHT * 0.5,
-        -ARENA_HALF_SIZE,
-      ],
-      [
-        ARENA_HALF_SIZE,
-        WALL_HEIGHT * 0.5,
-        WALL_THICKNESS * 0.5,
-        0,
-        WALL_HEIGHT * 0.5,
-        ARENA_HALF_SIZE,
-      ],
-      [
-        WALL_THICKNESS * 0.5,
-        WALL_HEIGHT * 0.5,
-        ARENA_HALF_SIZE,
-        -ARENA_HALF_SIZE,
-        WALL_HEIGHT * 0.5,
-        0,
-      ],
-      [
-        WALL_THICKNESS * 0.5,
-        WALL_HEIGHT * 0.5,
-        ARENA_HALF_SIZE,
-        ARENA_HALF_SIZE,
-        WALL_HEIGHT * 0.5,
-        0,
-      ],
-    ];
-
-    for (const [hx, hy, hz, tx, ty, tz] of wallSpecs) {
-      const desc = RAPIER.ColliderDesc.cuboid(hx, hy, hz)
-        .setTranslation(tx, ty, tz)
+      )
+        .setTranslation(wall.x, WALL_HEIGHT * 0.5, wall.z)
+        .setRotation({
+          x: 0,
+          y: Math.sin(wall.yaw / 2),
+          z: 0,
+          w: Math.cos(wall.yaw / 2),
+        })
         .setRestitution(0.35)
         .setFriction(0.2);
       this.world.createCollider(desc, floorBody);
     }
   }
 
-  private spawnCar(id: string, x: number, y: number, z: number): CarEntity {
+  private spawnCarOnGrid(id: string): CarEntity {
+    const { samples, spacing } = this.track;
+    const { x, z, dirX, dirZ } =
+      samples[samples.length - Math.round(GRID_DISTANCE / spacing)];
+
     const bodyDesc = RAPIER.RigidBodyDesc.dynamic()
-      .setTranslation(x, y, z)
+      .setTranslation(x, CAR_RADIUS + 0.05, z)
       .lockRotations()
       .setLinearDamping(0.25)
       .setCanSleep(false);
@@ -148,11 +150,12 @@ export class SimulationWorld {
       id,
       body,
       collider,
-      yaw: 0,
+      yaw: Math.atan2(-dirX, -dirZ),
       steer: 0,
       isDrifting: false,
       isGrounded: true,
       damageMask: 0,
+      laps: new LapTracker(this.track, x, z),
     };
   }
 
@@ -178,7 +181,11 @@ export class SimulationWorld {
     );
     car.isGrounded = hit !== null;
 
-    const clampedThrottle = Math.max(-1, Math.min(1, input.throttle));
+    // The engine is cut on the grid and after the finish; steering stays live
+    const canDrive = this.getCountdownTicks() === 0 && !car.laps.isFinished;
+    const clampedThrottle = canDrive
+      ? Math.max(-1, Math.min(1, input.throttle))
+      : 0;
     const clampedSteer = Math.max(-1, Math.min(1, input.steer));
     car.steer = clampedSteer;
 
@@ -239,11 +246,22 @@ export class SimulationWorld {
     this.world.step();
     this.tick += 1;
 
+    const moved = car.body.translation();
+    car.laps.update(moved.x, moved.z, this.getRaceTimeMs());
+
     return this.getSnapshot();
   }
 
   getTick(): number {
     return this.tick;
+  }
+
+  private getCountdownTicks(): number {
+    return Math.max(0, COUNTDOWN_TICKS - this.tick);
+  }
+
+  private getRaceTimeMs(): number {
+    return Math.max(0, this.tick - COUNTDOWN_TICKS) * TICK_MS;
   }
 
   getSnapshot(): WorldSnapshot {
@@ -261,10 +279,18 @@ export class SimulationWorld {
       isDrifting: car.isDrifting,
       isGrounded: car.isGrounded,
       damageMask: car.damageMask,
+      progress: car.laps.progress,
+      lapTimesMs: car.laps.lapTimesMs,
+      isWrongWay: car.laps.isWrongWay,
     };
 
     return {
       tick: this.tick,
+      race: {
+        totalLaps: this.track.laps,
+        countdownTicks: this.getCountdownTicks(),
+        timeMs: this.getRaceTimeMs(),
+      },
       cars: [carSnapshot],
     };
   }

@@ -1,23 +1,43 @@
 import { SimulationWorld } from '../sim/SimulationWorld';
+import type { Track } from '../sim/track';
 import type { InputCommand, WorldSnapshot } from '../sim/types';
 import type { SessionDriver } from './SessionDriver';
 
+const EMPTY_SNAPSHOT: WorldSnapshot = {
+  tick: 0,
+  race: { totalLaps: 0, countdownTicks: 0, timeMs: 0 },
+  cars: [],
+};
+
 export class LocalSession implements SessionDriver {
+  private readonly track: Track;
   private readonly seed: number;
   private world: SimulationWorld | null = null;
-  private prevSnapshot: WorldSnapshot = { tick: 0, cars: [] };
-  private currSnapshot: WorldSnapshot = { tick: 0, cars: [] };
+  private prevSnapshot = EMPTY_SNAPSHOT;
+  private currSnapshot = EMPTY_SNAPSHOT;
 
-  constructor(seed = 1) {
+  constructor(track: Track, seed = 1) {
+    this.track = track;
     this.seed = seed;
   }
 
   async init(): Promise<void> {
     if (this.world) return;
-    this.world = await SimulationWorld.create(this.seed);
-    const initial = this.world.getSnapshot();
-    this.prevSnapshot = initial;
-    this.currSnapshot = initial;
+    this.world = await SimulationWorld.create(this.track, this.seed);
+    this.showInitialSnapshot(this.world);
+  }
+
+  restart(): void {
+    if (!this.world) {
+      throw new Error('LocalSession.restart() called before init()');
+    }
+    this.world = this.world.restart();
+    this.showInitialSnapshot(this.world);
+  }
+
+  private showInitialSnapshot(world: SimulationWorld): void {
+    this.prevSnapshot = world.getSnapshot();
+    this.currSnapshot = this.prevSnapshot;
   }
 
   step(localInput: InputCommand): WorldSnapshot {
