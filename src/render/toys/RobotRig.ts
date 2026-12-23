@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { CarVisualRig } from '../CarVisualRig';
-import { addWindUpKey, ball, crossBar, longBar } from './shapes';
+import { ball, crossBar, longBar } from './shapes';
 
 const TIN = new THREE.Color(0x6f95a3);
 const TIN_LIGHT = new THREE.Color(0x9db9bf);
@@ -14,15 +14,15 @@ const BLACK = new THREE.Color(0x2b2826);
 const HIP_HEIGHT = 0.66;
 /** Walk cycle [rad per metre driven]. */
 const WALK = 0.9;
-const KEY_TURN = 0.35;
 
 /**
  * Tin robot from the space age, marching on a spring. Like all opponents it is
  * low enough for the chase camera to see the player's car over it.
  */
 export class RobotRig extends CarVisualRig {
+  readonly key: THREE.Object3D;
+  readonly gripHeight = 2.05;
   private readonly torso: THREE.Mesh;
-  private readonly key: THREE.Mesh;
   private readonly leftArm: THREE.Mesh;
   private readonly rightArm: THREE.Mesh;
   private readonly leftLeg: THREE.Mesh;
@@ -88,8 +88,7 @@ export class RobotRig extends CarVisualRig {
       0,
     );
 
-    const key = this.buildGeometry(addWindUpKey);
-    this.key = this.addPart('key', key, this.torso, 0, 0.4, 0.42);
+    this.key = this.createKey(this.torso, 0, 0.4, 0.42);
 
     const arm = this.buildGeometry((batch) => {
       batch.addGeometry(ball(0.19, 0.19, 0.19, 10), TIN_LIGHT);
@@ -127,6 +126,5 @@ export class RobotRig extends CarVisualRig {
     this.leftArm.rotation.x = 0.3 + stride * 0.55;
     this.rightArm.rotation.x = 0.3 - stride * 0.55;
     this.torso.rotation.y = stride * 0.09;
-    this.key.rotation.z = -driven * KEY_TURN;
   }
 }

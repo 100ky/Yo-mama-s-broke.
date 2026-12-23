@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { BotController } from '../sim/BotController';
 import { TOY_RACERS } from '../sim/racers';
-import { createTrack, LIVING_ROOM_TRACK } from '../sim/track';
+import { createTrack } from '../sim/track';
+import { LIVING_ROOM_TRACK, TRACKS } from '../sim/tracks';
 import {
   type CarSnapshot,
   type InputCommand,
@@ -23,8 +24,9 @@ const BLIND_DRIVER: InputCommand = {
 async function withSession(
   run: (session: LocalSession) => void,
   seed = 1,
+  onTrack = track,
 ): Promise<void> {
-  const session = new LocalSession(track, TOY_RACERS, seed);
+  const session = new LocalSession(onTrack, TOY_RACERS, seed);
   await session.init();
   try {
     run(session);
@@ -41,16 +43,28 @@ function play(session: LocalSession, ticks: number): WorldSnapshot {
 }
 
 describe('LocalSession', () => {
-  it.each([1, 40])('brings all bots to the finish (seed %i)', async (seed) => {
-    await withSession((session) => {
+  it.each(TRACKS)(
+    'brings all bots to the finish of $name',
+    async (definition) => {
+      const lap = createTrack({ ...definition, laps: 1 });
       const isRacing = ({ lapTimesMs }: CarSnapshot, i: number) =>
         i !== PLAYER && lapTimesMs.length === 0;
-      while (session.getTick() < 60 * 60) {
-        if (!play(session, 60).cars.some(isRacing)) break;
+      for (const seed of [1, 40]) {
+        await withSession(
+          (session) => {
+            while (session.getTick() < 60 * 60) {
+              if (!play(session, 60).cars.some(isRacing)) break;
+            }
+            expect(session.getCurrentSnapshot().cars.some(isRacing)).toBe(
+              false,
+            );
+          },
+          seed,
+          lap,
+        );
       }
-      expect(session.getCurrentSnapshot().cars.some(isRacing)).toBe(false);
-    }, seed);
-  });
+    },
+  );
 
   it('replays the same race for the same seed and inputs', async () => {
     const results: WorldSnapshot[] = [];

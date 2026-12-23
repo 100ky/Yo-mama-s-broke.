@@ -3,7 +3,7 @@ import { toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { CarSnapshot } from '../../sim/types';
 import { CarVisualRig } from '../CarVisualRig';
 import { createTinCarTexture } from '../textures';
-import { addWindUpKey, ball, crossBar, longBar } from './shapes';
+import { ball, crossBar, longBar } from './shapes';
 
 const WHITE = new THREE.Color(0xffffff);
 const CREAM = new THREE.Color(0xeadbb4);
@@ -13,8 +13,6 @@ const HEADLAMP = new THREE.Color(0xfff0b8);
 const TAIL_LAMP = new THREE.Color(0xd8321f);
 
 const BODY_WIDTH = 1.24;
-/** How far the wind-up key turns while the car drives one metre [rad]. */
-const KEY_TURN = 0.35;
 
 /** Pressed tin shell: the outline seen from the side, stretched across. */
 function createShell(): THREE.BufferGeometry {
@@ -60,7 +58,8 @@ function createShell(): THREE.BufferGeometry {
 
 /** Tin wind-up car from an old toy box. */
 export class TinCarRig extends CarVisualRig {
-  private readonly key: THREE.Mesh;
+  readonly key: THREE.Object3D;
+  readonly gripHeight = 1.25;
   private readonly frontLeftWheel: THREE.Mesh;
   private readonly frontRightWheel: THREE.Mesh;
 
@@ -123,11 +122,10 @@ export class TinCarRig extends CarVisualRig {
         );
       }
     });
-    this.addPart('bumper_front', bumper, this.bodyTilt, 0, 0.31, -1.31);
-    this.addPart('bumper_rear', bumper, this.bodyTilt, 0, 0.31, 1.31);
+    this.addPart('bumper_front', bumper, this.bodyTilt, 0, 0.31, -1.31, false);
+    this.addPart('bumper_rear', bumper, this.bodyTilt, 0, 0.31, 1.31, false);
 
-    const key = this.buildGeometry(addWindUpKey);
-    this.key = this.addPart('key', key, this.bodyTilt, 0, 0.74, 1.06);
+    this.key = this.createKey(this.bodyTilt, 0, 0.74, 1.06);
 
     const wheel = this.buildGeometry((batch) => {
       batch.addGeometry(
@@ -144,6 +142,7 @@ export class TinCarRig extends CarVisualRig {
       -0.72,
       0.32,
       -0.82,
+      false,
     );
     this.frontRightWheel = this.addPart(
       'wheel_fr',
@@ -152,15 +151,15 @@ export class TinCarRig extends CarVisualRig {
       0.72,
       0.32,
       -0.82,
+      false,
     );
-    this.addPart('wheel_rl', wheel, this.root, -0.72, 0.32, 0.82);
-    this.addPart('wheel_rr', wheel, this.root, 0.72, 0.32, 0.82);
+    this.addPart('wheel_rl', wheel, this.root, -0.72, 0.32, 0.82, false);
+    this.addPart('wheel_rr', wheel, this.root, 0.72, 0.32, 0.82, false);
   }
 
-  protected animate(driven: number, car: CarSnapshot): void {
+  protected animate(_driven: number, car: CarSnapshot): void {
     const wheelAngle = -car.steer * 0.45;
     this.frontLeftWheel.rotation.y = wheelAngle;
     this.frontRightWheel.rotation.y = wheelAngle;
-    this.key.rotation.z = -driven * KEY_TURN;
   }
 }

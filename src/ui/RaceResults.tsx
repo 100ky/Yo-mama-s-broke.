@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { PLAYER_CAR_ID } from '../sim/types';
-import { useGameStore } from '../store/gameStore';
+import { getBestLapMs, useGameStore } from '../store/gameStore';
 import { formatTime } from './formatTime';
 
 /** The race comes out as a till receipt: racers are the items, place the total. */
@@ -9,7 +9,7 @@ export function RaceResults() {
   const racers = useGameStore((s) => s.racers);
   const standings = useGameStore((s) => s.standings);
   const lapTimesMs = useGameStore((s) => s.lapTimesMs);
-  const bestLapMs = useGameStore((s) => s.bestLapMs);
+  const bestLapMs = useGameStore(getBestLapMs);
   const isNewRecord = useGameStore((s) => s.isNewRecord);
   const startRace = useGameStore((s) => s.startRace);
   const returnToMenu = useGameStore((s) => s.returnToMenu);

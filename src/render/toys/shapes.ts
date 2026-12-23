@@ -44,7 +44,7 @@ export function addWindUpKey(batch: SceneryBatch): void {
   batch.addBox([-0.14, 0.14], [-0.09, 0.09], [0.38, 0.48], BRASS);
   for (const x of [-0.32, 0.32]) {
     batch.addGeometry(
-      new THREE.TorusGeometry(0.2, 0.075, 6, 14)
+      new THREE.TorusGeometry(0.2, 0.075, 5, 12)
         .scale(1, 1, 0.7)
         .translate(x, 0, 0.43),
       BRASS,

@@ -17,10 +17,12 @@ function race(
       id,
       position: { x: 0, y: 0, z: i === PLAYER ? 0 : -500 - i * 50 },
       yaw: 0,
+      up: { x: 0, y: 1, z: 0 },
       speed: 0,
       steer: 0,
       isDrifting: false,
       isGrounded: true,
+      isHeld: false,
       impact: 0,
       damageMask: 0,
       progress: 0,
@@ -149,6 +151,63 @@ describe('RaceMixer', () => {
     );
     expect(names(others)).toEqual(['clank']);
     expect(others.hits[0].volume).toBeLessThan(0.6);
+  });
+
+  it('puts the toys down on the grid one by one', () => {
+    const mixer = new RaceMixer(TOY_RACERS);
+    const held = { ...at(2, 0), isHeld: true, isGrounded: false };
+    const standing = at(2, 0);
+    mixer.update(race({ [DUCK]: held, [ROBOT]: held }, 300), true);
+    expect(names(mixer)).toEqual([]);
+    mixer.update(race({ [DUCK]: standing, [ROBOT]: held }, 299), true);
+    expect(names(mixer)).toEqual(['knock']);
+    mixer.update(race({ [DUCK]: standing, [ROBOT]: standing }, 298), true);
+    expect(names(mixer)).toEqual(['knock']);
+    mixer.update(race({ [DUCK]: standing, [ROBOT]: standing }, 297), true);
+    expect(names(mixer)).toEqual([]);
+  });
+
+  it('lands louder after a longer flight', () => {
+    const fly = (ticks: number) => {
+      const mixer = listen(race({ [PLAYER]: { speed: 20 } }));
+      for (let i = 0; i < ticks; i += 1) {
+        mixer.update(
+          race({ [PLAYER]: { speed: 20, isGrounded: false } }),
+          true,
+        );
+        expect(names(mixer)).toEqual([]);
+      }
+      mixer.update(race({ [PLAYER]: { speed: 20 } }), true);
+      return mixer.hits;
+    };
+    expect(fly(4)).toEqual([]);
+    const [short] = fly(20);
+    const [long] = fly(50);
+    expect(short.sound).toBe('land');
+    expect(long.volume).toBe(1);
+    expect(short.volume).toBeLessThan(0.6);
+  });
+
+  it('lets a toy call out over the gap, once', () => {
+    const mixer = listen(race());
+    const heard: string[] = [];
+    for (let i = 0; i < 40; i += 1) {
+      mixer.update(race({ [DUCK]: { ...at(3, 0), isGrounded: false } }), true);
+      heard.push(...names(mixer));
+    }
+    expect(heard).toEqual(['quack']);
+  });
+
+  it('whistles when a hand saves a toy from a fall', () => {
+    const mixer = listen(race());
+    const falling = { isGrounded: false };
+    mixer.update(race({ [PLAYER]: falling }), true);
+    mixer.update(race({ [PLAYER]: { ...falling, isHeld: true } }), true);
+    expect(names(mixer)).toEqual(['lift']);
+    mixer.update(race({ [PLAYER]: { ...falling, isHeld: true } }), true);
+    expect(names(mixer)).toEqual([]);
+    mixer.update(race(), true);
+    expect(names(mixer)).toEqual(['knock']);
   });
 
   it('fades out behind the results', () => {

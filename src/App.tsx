@@ -4,8 +4,8 @@ import { InputManager } from './input/InputManager';
 import { GameEngine } from './render/GameEngine';
 import { useGameStore } from './store/gameStore';
 import { requestPersistentStorage } from './store/saveStorage';
-import { formatTime } from './ui/formatTime';
 import { HudOverlay } from './ui/HudOverlay';
+import { MainMenu } from './ui/MainMenu';
 import { OrientationGuard } from './ui/OrientationGuard';
 import { RaceResults } from './ui/RaceResults';
 import { TouchControls } from './ui/TouchControls';
@@ -17,8 +17,6 @@ export function App() {
 
   const phase = useGameStore((s) => s.phase);
   const muted = useGameStore((s) => s.muted);
-  const trackName = useGameStore((s) => s.track.name);
-  const bestLapMs = useGameStore((s) => s.bestLapMs);
   const startRace = useGameStore((s) => s.startRace);
 
   useEffect(() => {
@@ -63,25 +61,7 @@ export function App() {
     <div className="relative h-dvh w-full overflow-hidden bg-slate-950">
       <div ref={canvasHostRef} className="h-full w-full" />
 
-      {phase === 'menu' && (
-        <div className="absolute inset-0 flex flex-col items-center justify-center bg-slate-950/55 p-6 backdrop-blur-xs">
-          <h1 className="text-center text-4xl font-black tracking-tight text-white sm:text-5xl">
-            Yo Mama's Broke
-          </h1>
-          <p className="mt-2 text-center text-slate-200">
-            Trať {trackName}
-            {bestLapMs !== null && `, rekord na kolo ${formatTime(bestLapMs)}`}
-          </p>
-          <button
-            type="button"
-            onClick={handleStart}
-            className="mt-6 min-h-12 rounded-2xl bg-emerald-500 px-8 text-base font-bold text-slate-950 shadow-lg transition hover:bg-emerald-400 active:scale-95"
-          >
-            Start
-          </button>
-        </div>
-      )}
-
+      {phase === 'menu' && <MainMenu onStart={handleStart} />}
       <HudOverlay />
       {phase === 'finished' && <RaceResults />}
       {inputManager && <TouchControls inputManager={inputManager} />}

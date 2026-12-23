@@ -16,8 +16,10 @@ const WHEEL_RADIUS = 0.32;
 /** Waddling [rad per metre driven]. */
 const WADDLE = 0.9;
 
-/** Wooden duck on wheels that waddles and flaps when it is pulled along. */
+/** Wooden duck on wheels that waddles and flaps once it is wound up. */
 export class DuckRig extends CarVisualRig {
+  readonly key: THREE.Object3D;
+  readonly gripHeight = 2.1;
   private readonly duck: THREE.Mesh;
   private readonly leftWing: THREE.Mesh;
   private readonly rightWing: THREE.Mesh;
@@ -84,11 +86,15 @@ export class DuckRig extends CarVisualRig {
     });
     this.duck = this.addPart('body', duck, this.bodyTilt, 0, 0.49, 0);
 
+    this.key = this.createKey(this.duck, 0, 0.36, 1);
+
     const wing = this.buildGeometry((batch) => {
       batch.addGeometry(ball(0.07, 0.3, 0.56).translate(0, -0.24, 0.12), WING);
     });
-    this.leftWing = this.addPart('wing_l', wing, this.duck, -0.56, 0.73, 0.08);
-    this.rightWing = this.addPart('wing_r', wing, this.duck, 0.56, 0.73, 0.08);
+    const addWing = (name: string, x: number) =>
+      this.addPart(name, wing, this.duck, x, 0.73, 0.08, false);
+    this.leftWing = addWing('wing_l', -0.56);
+    this.rightWing = addWing('wing_r', 0.56);
 
     const axle = this.buildGeometry((batch) => {
       batch.addGeometry(crossBar(0.05, 1.3, 6), WOOD);
@@ -105,22 +111,10 @@ export class DuckRig extends CarVisualRig {
         }
       }
     });
-    this.frontAxle = this.addPart(
-      'axle_front',
-      axle,
-      this.root,
-      0,
-      WHEEL_RADIUS,
-      -0.76,
-    );
-    this.rearAxle = this.addPart(
-      'axle_rear',
-      axle,
-      this.root,
-      0,
-      WHEEL_RADIUS,
-      0.76,
-    );
+    const addAxle = (name: string, z: number) =>
+      this.addPart(name, axle, this.root, 0, WHEEL_RADIUS, z, false);
+    this.frontAxle = addAxle('axle_front', -0.76);
+    this.rearAxle = addAxle('axle_rear', 0.76);
   }
 
   protected animate(driven: number): void {

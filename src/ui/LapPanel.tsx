@@ -1,4 +1,4 @@
-import { useGameStore } from '../store/gameStore';
+import { getBestLapMs, useGameStore } from '../store/gameStore';
 import { formatTime } from './formatTime';
 
 export function LapPanel() {
@@ -7,7 +7,7 @@ export function LapPanel() {
     Math.min(s.lapTimesMs.length + 1, s.track.laps),
   );
   const lapTime = useGameStore((s) => formatTime(s.lapTimeMs, 1));
-  const bestLapMs = useGameStore((s) => s.bestLapMs);
+  const bestLapMs = useGameStore(getBestLapMs);
   const place = useGameStore((s) => s.place);
 
   return (

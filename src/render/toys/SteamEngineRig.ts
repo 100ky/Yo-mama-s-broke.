@@ -21,6 +21,8 @@ const CRANK_TURN = 1.1;
 
 /** Wooden steam engine whose rods go round as it chuffs along. */
 export class SteamEngineRig extends CarVisualRig {
+  readonly key: THREE.Object3D;
+  readonly gripHeight = 2;
   private readonly engine: THREE.Mesh;
   private readonly rods: THREE.Mesh;
 
@@ -95,7 +97,6 @@ export class SteamEngineRig extends CarVisualRig {
       batch.addBox([-0.6, 0.6], [1.25, 1.57], [0.53, 0.93], GLASS);
       batch.addBox([-0.4, 0.4], [1.16, 1.6], [0.31, 1.15], CREAM);
       batch.addBox([-0.35, 0.35], [1.21, 1.55], [0.3, 1.16], GLASS);
-      batch.addBox([-0.2, 0.2], [0.88, 1.06], [1.1, 1.16], BRASS);
       batch.addGeometry(
         new THREE.CylinderGeometry(
           0.72,
@@ -114,6 +115,7 @@ export class SteamEngineRig extends CarVisualRig {
       );
     });
     this.engine = this.addPart('chassis', engine, this.bodyTilt, 0, 0, 0);
+    this.key = this.createKey(this.engine, 0, 1, 1.14);
 
     const wheels = this.buildGeometry((batch) => {
       for (const z of AXLES) {
@@ -139,7 +141,15 @@ export class SteamEngineRig extends CarVisualRig {
         }
       }
     });
-    this.rods = this.addPart('rods', rods, this.root, 0, WHEEL_RADIUS, 0);
+    this.rods = this.addPart(
+      'rods',
+      rods,
+      this.root,
+      0,
+      WHEEL_RADIUS,
+      0,
+      false,
+    );
   }
 
   protected animate(driven: number): void {

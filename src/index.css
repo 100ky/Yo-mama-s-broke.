@@ -41,6 +41,12 @@
     animation: count-pop 0.35s ease-out;
   }
 
+  /* The path is one unit long */
+  .crayon-ring {
+    stroke-dasharray: 1;
+    animation: crayon-draw 0.4s ease-out;
+  }
+
   /* Serrated edges of paper torn off a till, revealed line by line */
   .receipt {
     mask:
@@ -58,6 +64,7 @@
 
   @media (prefers-reduced-motion: reduce) {
     .count-pop,
+    .crayon-ring,
     .receipt,
     .stamp {
       animation: none;
@@ -69,6 +76,12 @@
   from {
     transform: scale(1.6);
     opacity: 0;
+  }
+}
+
+@keyframes crayon-draw {
+  from {
+    stroke-dashoffset: 1;
   }
 }
 

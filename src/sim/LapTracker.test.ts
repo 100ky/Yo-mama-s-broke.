@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { LapTracker } from './LapTracker';
-import { createTrack, LIVING_ROOM_TRACK } from './track';
+import { createTrack } from './track';
+import { LIVING_ROOM_TRACK } from './tracks';
 import { TICK_MS } from './types';
 
 const track = createTrack(LIVING_ROOM_TRACK);

@@ -27,6 +27,10 @@ const WAIT_PER_METRE = 0.28;
 const WAIT_LIMIT = 10;
 const COOL_DOWN_PACE = 17;
 
+/** Slower cars might fall short, so nobody dawdles this close to a jump [m]. */
+const RUN_UP = 45;
+const JUMP_PACE = 24;
+
 /** Sideways room two cars need to pass each other [m]. */
 const PASSING_ROOM = 2.3;
 /** Room between a passing car and the wall [m]. */
@@ -49,6 +53,8 @@ export class BotController {
   private readonly prng: Prng;
   private readonly index: number;
   private readonly rivalIndex: number;
+  /** Where the road breaks off, as distances from the start line [m]. */
+  private readonly edges: readonly number[];
   private lane = 0;
   private laneMood = 0;
   private paceMood = 0;
@@ -69,13 +75,19 @@ export class BotController {
     this.prng = createPrng(seed);
     this.index = index;
     this.rivalIndex = rivalIndex;
+    this.edges = track.samples.flatMap(({ hasRoad }, i, { length }) =>
+      !hasRoad && track.samples[(i + length - 1) % length].hasRoad
+        ? [i * track.spacing]
+        : [],
+    );
   }
 
   /** Call once per tick. */
   drive({ race, cars }: WorldSnapshot): CarInput {
     const car = cars[this.index];
-    if (race.countdownTicks > 0) {
+    if (race.countdownTicks > 0 || car.isHeld) {
       this.lane = car.lateral;
+      this.stuckTicks = 0;
       return { throttle: 0, steer: 0, drift: false };
     }
     this.changeMood();
@@ -106,6 +118,10 @@ export class BotController {
         this.wrap(blocker.progress - car.progress) < 4;
       if (isSqueezed) pace = Math.min(pace, blocker.speed);
     }
+    const isJumping = this.edges.some(
+      (edge) => this.wrap(edge - car.progress) < RUN_UP,
+    );
+    if (isJumping) pace = Math.max(pace, JUMP_PACE);
     this.lane += clamp(lane - this.lane, LANE_STEP);
 
     const target = offsetFromCentre(sample, this.lane);

@@ -1,11 +1,14 @@
+import { FIXED_DT, WINDING_TICKS } from '../sim/types';
 import { useGameStore } from '../store/gameStore';
 import { formatDelta, formatTime } from './formatTime';
 
+const WINDING_SECONDS = WINDING_TICKS * FIXED_DT;
 const START_SHOWN_MS = 1000;
 const LAP_SHOWN_MS = 3000;
 
-/** One message at a time: countdown, wrong way, or the lap just completed. */
+/** One message at a time: track, countdown, wrong way, or the lap just completed. */
 export function RaceMessage() {
+  const trackName = useGameStore((s) => s.track.name);
   const countdown = useGameStore((s) => s.countdown);
   const isWrongWay = useGameStore((s) => s.isWrongWay);
   const isStarting = useGameStore(
@@ -15,6 +18,13 @@ export function RaceMessage() {
     (s) => s.lapTimesMs.length > 0 && s.lapTimeMs < LAP_SHOWN_MS,
   );
 
+  if (countdown > WINDING_SECONDS) {
+    return (
+      <p className="outlined-text text-6xl font-black text-white">
+        {trackName}
+      </p>
+    );
+  }
   if (countdown > 0 || isStarting) {
     return (
       <p

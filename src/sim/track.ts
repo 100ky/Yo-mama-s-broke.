@@ -1,15 +1,27 @@
-/** Bend of the centreline: the straights meeting here are joined by an arc. */
+import type { Vec3 } from './types';
+
+/** Point of the centreline: the straights meeting here are joined by an arc. */
 export interface TrackCorner {
   x: number;
   z: number;
-  /** Centreline radius [m]; has to be larger than roadHalfWidth. */
-  radius: number;
+  /**
+   * Centreline radius of the bend [m]; has to be larger than roadHalfWidth.
+   * Points on a straight, which only set the height, do not need any.
+   */
+  radius?: number;
+  /** Height of the road in the middle of the bend [m]; 0, the floor, if missing. */
+  y?: number;
+  /** The road breaks off here and goes on at the next corner. */
+  jump?: boolean;
 }
 
 export interface TrackDefinition {
+  id: string;
   name: string;
   laps: number;
   roadHalfWidth: number;
+  /** Height of the water that cars can fall into [m], if there is some. */
+  waterY?: number;
   /**
    * Corners in driving order. The start line is in the middle of the straight
    * that leads from the last corner back to the first one.
@@ -19,18 +31,23 @@ export interface TrackDefinition {
 
 export interface TrackSample {
   x: number;
+  /** Height of the road; over a gap it leads straight from edge to edge. */
+  y: number;
   z: number;
   /** Unit vector of the driving direction. */
   dirX: number;
   dirZ: number;
   /** 1 / radius, positive in right-hand bends, 0 on straights. */
   curvature: number;
+  /** False where cars have to fly to the next sample. */
+  hasRoad: boolean;
 }
 
 export interface Track {
   name: string;
   laps: number;
   roadHalfWidth: number;
+  waterY?: number;
   /** Length of the closed centreline [m]. */
   length: number;
   /** Centreline distance between neighbouring samples [m]. */
@@ -46,43 +63,40 @@ export interface TrackPosition {
   distance: number;
   /** Distance from the centreline, positive to the right of it. */
   lateral: number;
+  /** Height of the road at that distance. */
+  roadY: number;
 }
 
-export interface WallSegment {
-  /** Centre of the wall box. */
-  x: number;
-  z: number;
-  halfLength: number;
-  /** Rotation around Y that points the local X axis along the wall. */
-  yaw: number;
+export interface TriangleMesh {
+  /** x, y, z of every vertex. */
+  vertices: Float32Array;
+  /** Three per triangle, counter-clockwise from the side that cars touch. */
+  indices: Uint32Array;
 }
+
+/** Point of the centreline seen from above. */
+type PlanSample = Omit<TrackSample, 'y' | 'hasRoad'>;
 
 interface CentrelinePiece {
   length: number;
-  sampleAt(distance: number): TrackSample;
+  sampleAt(distance: number): PlanSample;
+}
+
+/** Corner in the height profile of the track. */
+interface HeightPoint {
+  /** Sample next to the middle of the corner. */
+  index: number;
+  y: number;
+  jump: boolean;
 }
 
 const SAMPLE_SPACING = 2;
+/** Parts of the road surface side by side. */
+const ROAD_STRIPS = 10;
+/** Corners that turn less than this are only points on a straight [rad]. */
+const STRAIGHT_ANGLE = 1e-6;
 /** Segments checked on each side of the previous position (~8 m each way). */
 const SEARCH_WINDOW = 4;
-
-export const LIVING_ROOM_TRACK: TrackDefinition = {
-  name: 'Obývák',
-  laps: 3,
-  roadHalfWidth: 5.5,
-  corners: [
-    { x: -66, z: 48, radius: 20 },
-    { x: -76, z: 2, radius: 15 },
-    { x: -40, z: -4, radius: 11 },
-    { x: -46, z: -50, radius: 14 },
-    { x: 6, z: -52, radius: 12 },
-    { x: 6, z: 2, radius: 7.5 },
-    { x: 21.5, z: 2, radius: 7.5 },
-    { x: 24, z: -52, radius: 12 },
-    { x: 74, z: -46, radius: 18 },
-    { x: 68, z: 48, radius: 20 },
-  ],
-};
 
 function linePiece(
   fromX: number,
@@ -148,12 +162,7 @@ function buildPieces(definition: TrackDefinition): CentrelinePiece[] {
     };
   });
 
-  const bends = corners.map((corner, i) => {
-    if (corner.radius <= roadHalfWidth) {
-      throw new Error(
-        `Track "${name}": corner ${i} needs a radius above ${roadHalfWidth} m`,
-      );
-    }
+  const bends = corners.map(({ radius = 0 }, i) => {
     const arriving = edges[i];
     const leaving = edges[(i + 1) % count];
     // Positive angle = right-hand bend
@@ -161,11 +170,19 @@ function buildPieces(definition: TrackDefinition): CentrelinePiece[] {
       arriving.dirX * leaving.dirZ - arriving.dirZ * leaving.dirX,
       arriving.dirX * leaving.dirX + arriving.dirZ * leaving.dirZ,
     );
+    if (Math.abs(angle) < STRAIGHT_ANGLE) {
+      return { angle: 0, radius: 1, tangent: 0 };
+    }
+    if (radius <= roadHalfWidth) {
+      throw new Error(
+        `Track "${name}": corner ${i} needs a radius above ${roadHalfWidth} m`,
+      );
+    }
     return {
       angle,
-      radius: corner.radius,
+      radius,
       /** Part of both adjacent straights that the arc replaces. */
-      tangent: corner.radius * Math.tan(Math.abs(angle) / 2),
+      tangent: radius * Math.tan(Math.abs(angle) / 2),
     };
   });
 
@@ -215,11 +232,87 @@ function buildPieces(definition: TrackDefinition): CentrelinePiece[] {
   return pieces;
 }
 
+/**
+ * Slopes of the road at all points [m per metre]. They take it through every
+ * height smoothly and never above or below its neighbours (Fritsch-Butland).
+ */
+function getSlopes(
+  points: readonly HeightPoint[],
+  distances: readonly number[],
+): number[] {
+  const count = points.length;
+  const before = (i: number) => (i + count - 1) % count;
+  const after = (i: number) => (i + 1) % count;
+  const rises = points.map(
+    ({ y }, i) => (points[after(i)].y - y) / distances[i],
+  );
+
+  const slopes = points.map((_, i) => {
+    const arriving = rises[before(i)];
+    const leaving = rises[i];
+    if (arriving * leaving <= 0) return 0;
+    const arrivingWeight = 2 * distances[i] + distances[before(i)];
+    const leavingWeight = distances[i] + 2 * distances[before(i)];
+    return (
+      (arrivingWeight + leavingWeight) /
+      (arrivingWeight / arriving + leavingWeight / leaving)
+    );
+  });
+
+  // The curve is even up to the very edge, which makes jumps kick up
+  points.forEach(({ jump }, i) => {
+    if (!jump) return;
+    const landing = after(i);
+    slopes[i] = 2 * rises[before(i)] - slopes[before(i)];
+    slopes[landing] = 2 * rises[landing] - slopes[after(landing)];
+  });
+  return slopes;
+}
+
+function buildProfile(
+  points: readonly HeightPoint[],
+  count: number,
+  spacing: number,
+): Pick<TrackSample, 'y' | 'hasRoad'>[] {
+  const steps = points.map(({ index }, i) => {
+    const next = points[(i + 1) % points.length];
+    return (next.index - index + count) % count;
+  });
+  const distances = steps.map((step) => step * spacing);
+  const slopes = getSlopes(points, distances);
+
+  const profile = new Array<Pick<TrackSample, 'y' | 'hasRoad'>>(count);
+  points.forEach(({ index, y: fromY, jump }, i) => {
+    const next = (i + 1) % points.length;
+    const rise = points[next].y - fromY;
+    for (let step = 0; step < steps[i]; step += 1) {
+      const t = step / steps[i];
+      const bend =
+        distances[i] * t * (1 - t) * (slopes[i] * (1 - t) - slopes[next] * t);
+      const y = jump
+        ? fromY + rise * t
+        : fromY + rise * t * t * (3 - 2 * t) + bend;
+      profile[(index + step) % count] = { y, hasRoad: !jump };
+    }
+  });
+  return profile;
+}
+
 export function createTrack(definition: TrackDefinition): Track {
   const pieces = buildPieces(definition);
   const length = pieces.reduce((sum, piece) => sum + piece.length, 0);
   const count = Math.round(length / SAMPLE_SPACING);
   const spacing = length / count;
+
+  // Every corner has two pieces: the straight that leads to it and its arc
+  let covered = 0;
+  const points = definition.corners.map(({ y = 0, jump = false }, i) => {
+    const middle =
+      covered + pieces[2 * i].length + pieces[2 * i + 1].length / 2;
+    covered += pieces[2 * i].length + pieces[2 * i + 1].length;
+    return { index: Math.round(middle / spacing) % count, y, jump };
+  });
+  const profile = buildProfile(points, count, spacing);
 
   const samples: TrackSample[] = [];
   let pieceIndex = 0;
@@ -230,13 +323,15 @@ export function createTrack(definition: TrackDefinition): Track {
       pieceStart += pieces[pieceIndex].length;
       pieceIndex += 1;
     }
-    samples.push(pieces[pieceIndex].sampleAt(distance - pieceStart));
+    const plan = pieces[pieceIndex].sampleAt(distance - pieceStart);
+    samples.push({ ...plan, ...profile[i] });
   }
 
   return {
     name: definition.name,
     laps: definition.laps,
     roadHalfWidth: definition.roadHalfWidth,
+    waterY: definition.waterY,
     length,
     spacing,
     samples,
@@ -244,12 +339,10 @@ export function createTrack(definition: TrackDefinition): Track {
 }
 
 /** Point `lateral` metres to the right of a centreline sample. */
-export function offsetFromCentre(
-  sample: TrackSample,
-  lateral: number,
-): { x: number; z: number } {
+export function offsetFromCentre(sample: TrackSample, lateral: number): Vec3 {
   return {
     x: sample.x - sample.dirZ * lateral,
+    y: sample.y,
     z: sample.z + sample.dirX * lateral,
   };
 }
@@ -257,7 +350,7 @@ export function offsetFromCentre(
 /**
  * Projects a point onto the centreline. Pass the previous segment to search
  * only around it: that keeps a car on its own part of the track even where two
- * parts run close to each other.
+ * parts run close to each other or one above the other.
  */
 export function locateOnTrack(
   track: Track,
@@ -275,6 +368,7 @@ export function locateOnTrack(
   let segment = 0;
   let along = 0;
   let side = 1;
+  let roadY = 0;
   let nearestSq = Number.POSITIVE_INFINITY;
 
   for (let i = first; i <= last; i += 1) {
@@ -297,6 +391,7 @@ export function locateOnTrack(
       segment = index;
       along = index + t;
       side = abX * offZ - abZ * offX >= 0 ? 1 : -1;
+      roadY = a.y + (b.y - a.y) * t;
     }
   }
 
@@ -304,48 +399,73 @@ export function locateOnTrack(
     segment,
     distance: (along >= count ? along - count : along) * spacing,
     lateral: side * Math.sqrt(nearestSq),
+    roadY,
+  };
+}
+
+/** Joins rows of points, one row per centreline sample, into a surface. */
+function buildSheet(
+  rows: readonly (readonly Vec3[])[],
+  hasQuads: (index: number) => boolean,
+): TriangleMesh {
+  const vertices: number[] = [];
+  const indices: number[] = [];
+  const width = rows[0].length;
+  rows.forEach((row, i) => {
+    for (const { x, y, z } of row) {
+      vertices.push(x, y, z);
+    }
+    if (!hasQuads(i)) return;
+    for (let column = 0; column + 1 < width; column += 1) {
+      const from = i * width + column;
+      const to = ((i + 1) % rows.length) * width + column;
+      indices.push(from, from + 1, to + 1, from, to + 1, to);
+    }
+  });
+  return {
+    vertices: Float32Array.from(vertices),
+    indices: Uint32Array.from(indices),
   };
 }
 
 /**
- * Boxes lining both edges of the road, with their inner face exactly on the
- * edge. Straights become a single box, so cars do not catch on inner seams.
+ * Surface of the road, reaching `margin` metres under the walls. A bend on a slope
+ * is steeper inside than outside, so it needs narrow strips to be smooth.
  */
-export function buildWallSegments(
-  track: Track,
-  thickness: number,
-): WallSegment[] {
+export function buildRoadMesh(track: Track, margin: number): TriangleMesh {
   const { samples, roadHalfWidth } = track;
-  const count = samples.length;
-  const walls: WallSegment[] = [];
+  const edge = roadHalfWidth + margin;
+  return buildSheet(
+    samples.map((sample) =>
+      Array.from({ length: ROAD_STRIPS + 1 }, (_, i) =>
+        offsetFromCentre(sample, edge * ((2 * i) / ROAD_STRIPS - 1)),
+      ),
+    ),
+    (i) => samples[i].hasRoad,
+  );
+}
 
-  for (const side of [-1, 1]) {
-    let start = 0;
-    while (start < count) {
-      const { dirX: startDirX, dirZ: startDirZ } = samples[start];
-      let end = start + 1;
-      // Samples of one straight share the very same direction values
-      while (
-        end < count &&
-        samples[(end + 1) % count].dirX === startDirX &&
-        samples[(end + 1) % count].dirZ === startDirZ
-      ) {
-        end += 1;
-      }
-      const from = offsetFromCentre(samples[start], side * roadHalfWidth);
-      const to = offsetFromCentre(samples[end % count], side * roadHalfWidth);
-      const length = Math.hypot(to.x - from.x, to.z - from.z);
-      const dirX = (to.x - from.x) / length;
-      const dirZ = (to.z - from.z) / length;
-      const outward = (side * thickness) / 2;
-      walls.push({
-        x: (from.x + to.x) / 2 - dirZ * outward,
-        z: (from.z + to.z) / 2 + dirX * outward,
-        halfLength: length / 2,
-        yaw: Math.atan2(-dirZ, dirX),
-      });
-      start = end;
-    }
-  }
-  return walls;
+/**
+ * Inner faces of the walls on both edges of the road, from `depth` metres under
+ * it to `height` metres above. They go on over the gaps and keep cars that fall
+ * short from drifting away.
+ */
+export function buildWallMeshes(
+  track: Track,
+  height: number,
+  depth: number,
+): TriangleMesh[] {
+  const { samples, roadHalfWidth } = track;
+  return [-1, 1].map((side) =>
+    buildSheet(
+      samples.map((sample) => {
+        const edge = offsetFromCentre(sample, side * roadHalfWidth);
+        const bottom = { ...edge, y: edge.y - depth };
+        const top = { ...edge, y: edge.y + height };
+        // Both walls show their front to the road
+        return side < 0 ? [top, bottom] : [bottom, top];
+      }),
+      () => true,
+    ),
+  );
 }

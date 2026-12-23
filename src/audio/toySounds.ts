@@ -227,6 +227,58 @@ const RECIPES = {
       strike(sketch, TIN, 0.112, 1300, 0.05);
     },
   },
+  /** Toy that comes down on its wheels after a jump. */
+  land: {
+    seconds: 0.5,
+    volume: 0.9,
+    draw: (sketch) => {
+      sketch.ring(0, 130, 0.8, 0.05);
+      sketch.ring(0, 215, 0.7, 0.04);
+      strike(sketch, WOOD, 0, 340, 0.7);
+      sketch.hiss(0, 900, 0.7, 0.25, 0.012);
+      // The body goes on shaking on its springs
+      strike(sketch, TIN, 0.03, 760, 0.25);
+      strike(sketch, TIN, 0.085, 850, 0.15);
+      strike(sketch, TIN, 0.13, 790, 0.09);
+      strike(sketch, TIN, 0.17, 830, 0.05);
+    },
+  },
+  /** Toy that misses the road over the aquarium. */
+  splash: {
+    seconds: 0.95,
+    volume: 0.75,
+    draw: (sketch) => {
+      sketch.ring(0, 170, 0.5, 0.06);
+      sketch.hiss(0, 700, 0.5, 0.5, 0.07, 0.005);
+      sketch.hiss(0.02, 2200, 0.5, 0.3, 0.12, 0.02);
+      for (let i = 0; i < 10; i += 1) {
+        const hz = sketch.prng.range(420, 900);
+        sketch.sing(
+          0.14 + i * 0.068,
+          0.06,
+          [1],
+          (part) => hz * (1 + 0.9 * part),
+          (part) => 0.25 * Math.sin(Math.PI * part) * (1 - i / 14),
+        );
+      }
+    },
+  },
+  /** Slide whistle of a hand that picks up a toy fallen off the road. */
+  lift: {
+    seconds: 0.85,
+    volume: 0.3,
+    draw: (sketch) => {
+      sketch.sing(
+        0,
+        0.8,
+        [1, 0.14, 0.07],
+        (part) =>
+          480 * 3.2 ** part * (1 + 0.012 * Math.sin(2 * Math.PI * 5 * part)),
+        (part) => 0.5 * Math.min(1, part * 14, (1 - part) * 7),
+      );
+      sketch.hiss(0, 2400, 0.8, 0.05, 0.25, 0.03);
+    },
+  },
   /** Two toys bumping into each other. */
   clank: {
     seconds: 0.45,

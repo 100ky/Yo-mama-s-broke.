@@ -1,24 +1,18 @@
 import * as THREE from 'three';
-import { createPrng } from '../sim/prng';
-import type { Vec3 } from '../sim/types';
-import { addToys } from './roomToys';
-import { SceneryBatch } from './SceneryBatch';
+import { createPrng } from '../../sim/prng';
+import type { Lookout } from '../children/Children';
+import { SceneryBatch } from '../SceneryBatch';
 import {
   createLinoTexture,
   createParquetTexture,
   createRugTexture,
   createTestCardTexture,
   createWallpaperTexture,
-} from './textures';
+} from '../textures';
+import { addToys } from './livingRoomToys';
+import { addBoxes, addFloor, addWall, FLOOR_Y, Room, WHITE } from './Room';
 
-/*
- * The flat is built at the scale of a toy car, 1 unit = 3.125 cm (1:32). The
- * living room and the kitchen are placed around LIVING_ROOM_TRACK, so moving
- * the track means moving the doors and the table as well.
- */
-const FLOOR_Y = -0.09;
 const RUG_Y = -0.045;
-const CEILING = 84;
 const NORTH = -86;
 const SOUTH = 82;
 const WEST = -108;
@@ -34,7 +28,6 @@ const DOORS: readonly (readonly [from: number, to: number])[] = [
 ];
 
 const color = (hex: number) => new THREE.Color(hex);
-const WHITE = color(0xffffff);
 const CREAM = color(0xece2c6);
 const BLACK = color(0x2a2726);
 const CHROME = color(0xc4c2ba);
@@ -53,23 +46,57 @@ const BOOK_COLORS = [
   0x7c2f28, 0x2f4a5c, 0xc79a45, 0x4d5b39, 0xd8c9a3, 0x8a5a3c, 0x3b3532,
 ].map(color);
 
-type Box = readonly [
-  x: readonly [number, number],
-  y: readonly [number, number],
-  z: readonly [number, number],
-  color: THREE.Color,
+/** Down on the floor, because the camera of the race does not look any higher. */
+const LOOKOUTS: readonly Lookout[] = [
+  // Next to the television, seen from the start straight
+  {
+    x: -93,
+    z: 7,
+    faces: [-50, 40],
+    posture: 'lying',
+    hands: 'chin',
+    from: 440,
+    to: 108,
+  },
+  // At the end of the sofa
+  {
+    x: -59,
+    z: -70.5,
+    faces: [-47, -31],
+    posture: 'lying',
+    hands: 'chin',
+    from: 60,
+    to: 190,
+  },
+  // On the rug, straight ahead of the way from under the table
+  {
+    x: -4,
+    z: 24,
+    faces: [6, -20],
+    posture: 'lying',
+    hands: 'chin',
+    from: 140,
+    to: 290,
+  },
+  // By the balcony door in the kitchen
+  {
+    x: 90,
+    z: 67,
+    faces: [70, 36],
+    posture: 'lying',
+    hands: 'chin',
+    from: 345,
+    to: 465,
+  },
 ];
 
-/** The flat around the track: floors, walls, furniture and scattered toys. */
-export class RoomBuilder {
-  readonly root = new THREE.Group();
+/** The flat around LIVING_ROOM_TRACK, which goes on to the kitchen. */
+export class LivingRoom extends Room {
+  readonly lookouts = LOOKOUTS;
   private readonly prng = createPrng(20);
-  private readonly ownedGeometries: THREE.BufferGeometry[] = [];
-  private readonly ownedMaterials: THREE.Material[] = [];
-  private readonly ownedTextures: THREE.Texture[] = [];
 
   constructor() {
-    this.root.name = 'room_root';
+    super();
     this.addFloors();
     this.addWalls();
 
@@ -81,32 +108,7 @@ export class RoomBuilder {
     this.addRadiator(furniture);
     this.addKitchen(furniture);
     addToys(furniture);
-    this.addMesh(
-      'room_furniture',
-      furniture,
-      new THREE.MeshLambertMaterial({ vertexColors: true }),
-    ).castShadow = true;
-  }
-
-  private addMesh(
-    name: string,
-    batch: SceneryBatch,
-    material: THREE.Material,
-  ): THREE.Mesh {
-    const geometry = batch.build();
-    this.ownedGeometries.push(geometry);
-    this.ownedMaterials.push(material);
-    const mesh = new THREE.Mesh(geometry, material);
-    mesh.name = name;
-    mesh.receiveShadow = true;
-    mesh.matrixAutoUpdate = false;
-    this.root.add(mesh);
-    return mesh;
-  }
-
-  private texturedMaterial(texture: THREE.Texture): THREE.MeshLambertMaterial {
-    this.ownedTextures.push(texture);
-    return new THREE.MeshLambertMaterial({ map: texture });
+    this.addFurniture(furniture);
   }
 
   private pick(colors: readonly THREE.Color[]): THREE.Color {
@@ -114,26 +116,6 @@ export class RoomBuilder {
   }
 
   private addFloors(): void {
-    const addFloor = (
-      batch: SceneryBatch,
-      [minX, maxX]: readonly [number, number],
-      [minZ, maxZ]: readonly [number, number],
-      y: number,
-      uv: (x: number, z: number) => readonly [number, number],
-    ) => {
-      const corners: readonly [Vec3, Vec3, Vec3, Vec3] = [
-        { x: minX, y, z: maxZ },
-        { x: maxX, y, z: maxZ },
-        { x: maxX, y, z: minZ },
-        { x: minX, y, z: minZ },
-      ];
-      batch.addQuad(
-        corners,
-        WHITE,
-        corners.map(({ x, z }) => uv(x, z)),
-      );
-    };
-
     // Planks 7 cm wide, laid diagonally
     const parquet = new SceneryBatch();
     const plankTile = 17.6 * Math.SQRT2;
@@ -173,33 +155,6 @@ export class RoomBuilder {
     const papered = new SceneryBatch();
     const painted = new SceneryBatch();
 
-    /** Ends are given left to right as seen from inside the room. */
-    const addWall = (
-      batch: SceneryBatch,
-      [fromX, fromZ]: readonly [number, number],
-      [toX, toZ]: readonly [number, number],
-      tint: THREE.Color,
-      bottom = FLOOR_Y,
-      top = CEILING,
-    ) => {
-      const tile = 20;
-      const length = Math.hypot(toX - fromX, toZ - fromZ) / tile;
-      batch.addQuad(
-        [
-          { x: fromX, y: bottom, z: fromZ },
-          { x: toX, y: bottom, z: toZ },
-          { x: toX, y: top, z: toZ },
-          { x: fromX, y: top, z: fromZ },
-        ],
-        tint,
-        [
-          [0, bottom / tile],
-          [length, bottom / tile],
-          [length, top / tile],
-          [0, top / tile],
-        ],
-      );
-    };
     const addSkirting = (
       [minX, maxX]: readonly [number, number],
       [minZ, maxZ]: readonly [number, number],
@@ -264,15 +219,9 @@ export class RoomBuilder {
     );
   }
 
-  private addBoxes(batch: SceneryBatch, boxes: readonly Box[]): void {
-    for (const [x, y, z, boxColor] of boxes) {
-      batch.addBox(x, y, z, boxColor);
-    }
-  }
-
   /** The track runs under the dining table twice, between its legs. */
   private addTable(batch: SceneryBatch): void {
-    this.addBoxes(batch, [
+    addBoxes(batch, [
       [[-9, 38], [22, 24], [-43, -9], OAK],
       [[-7, 36], [19.5, 22], [-41, -40], VENEER],
       [[-7, 36], [19.5, 22], [-12, -11], VENEER],
@@ -282,7 +231,7 @@ export class RoomBuilder {
       [[34.6, 36.6], [FLOOR_Y, 22], [-12.4, -10.4], VENEER],
     ]);
     for (const z of [-34, -17]) {
-      this.addBoxes(batch, [
+      addBoxes(batch, [
         [[-25, -11.5], [13, 14.4], [z - 6.5, z + 6.5], SOFA],
         [[-25, -11.5], [11.6, 13], [z - 6.5, z + 6.5], OAK],
         [[-25, -23.8], [20, 28], [z - 6.5, z + 6.5], OAK],
@@ -295,7 +244,7 @@ export class RoomBuilder {
   }
 
   private addSofa(batch: SceneryBatch): void {
-    this.addBoxes(batch, [
+    addBoxes(batch, [
       [[-40, 30], [3, 9], [-84, -62.5], SOFA],
       [[-35, 25], [9, 26], [-85, -78], SOFA],
       [[-40, -35], [3, 19], [-85, -62], SOFA_LIGHT],
@@ -316,7 +265,7 @@ export class RoomBuilder {
   /** Low enough to be seen under the start gate, straight ahead of the grid. */
   private addTelevision(batch: SceneryBatch): void {
     const front = WEST + 14;
-    this.addBoxes(batch, [
+    addBoxes(batch, [
       [[WEST + 2, front], [5, 24], [30, 65], VENEER_LIGHT],
       [[front, front + 0.3], [6, 23], [31, 64], BLACK],
     ]);
@@ -359,8 +308,7 @@ export class RoomBuilder {
         [0, 1],
       ],
     );
-    const picture = createTestCardTexture();
-    this.ownedTextures.push(picture);
+    const picture = this.own(createTestCardTexture());
     // Unlit, so that the picture glows
     this.addMesh(
       'room_tv_screen',
@@ -376,7 +324,7 @@ export class RoomBuilder {
     const sections = 6;
     const left = -62;
     const right = left + sections * sectionWidth;
-    this.addBoxes(batch, [
+    addBoxes(batch, [
       [[left, right], [2, 58], [SOUTH - 2, SOUTH - 0.6], VENEER_DARK],
       [[left, right], [FLOOR_Y, 2], [front + 1, SOUTH - 0.6], VENEER_DARK],
       [[left, right], [57, 58.4], [front, SOUTH - 0.6], VENEER],
@@ -460,7 +408,7 @@ export class RoomBuilder {
 
   private addKitchen(batch: SceneryBatch): void {
     const front = EAST - 18;
-    this.addBoxes(batch, [
+    addBoxes(batch, [
       [[front + 2, EAST - 1], [FLOOR_Y, 3], [-66, 26], BLACK],
       [[front - 0.6, EAST - 1], [26.6, 28], [-66, 26], WORKTOP],
       [[front, EAST - 1], [3, 26.6], [-66, 26], CREAM],
@@ -488,7 +436,7 @@ export class RoomBuilder {
     }
 
     // Cooker with the oven door and a row of knobs
-    this.addBoxes(batch, [
+    addBoxes(batch, [
       [[front - 0.8, front], [3.4, 26.6], [-35, -8], CREAM],
       [[front - 1.2, front - 0.8], [6, 18], [-32, -11], BLACK],
       [[front - 2, front - 0.8], [19, 19.8], [-31, -12], CHROME],
@@ -499,7 +447,7 @@ export class RoomBuilder {
     }
 
     // Fridge
-    this.addBoxes(batch, [
+    addBoxes(batch, [
       [[front - 1, EAST - 1], [1, 46], [30, 48], CREAM],
       [[front - 1.5, front - 1], [2, 32], [30.4, 47.6], WHITE],
       [[front - 1.5, front - 1], [33, 45], [30.4, 47.6], WHITE],
@@ -522,7 +470,7 @@ export class RoomBuilder {
   /** Glazed almost to the floor, the only place where the outside shows. */
   private addBalconyDoor(batch: SceneryBatch): void {
     const wall = SOUTH;
-    this.addBoxes(batch, [
+    addBoxes(batch, [
       [[58, 61], [2, 70], [wall - 1.4, wall], CREAM],
       [[73.5, 76.5], [2, 70], [wall - 1.4, wall], CREAM],
       [[89, 92], [2, 70], [wall - 1.4, wall], CREAM],
@@ -552,17 +500,5 @@ export class RoomBuilder {
       glass,
       new THREE.MeshBasicMaterial({ vertexColors: true }),
     );
-  }
-
-  dispose(): void {
-    for (const geometry of this.ownedGeometries) {
-      geometry.dispose();
-    }
-    for (const material of this.ownedMaterials) {
-      material.dispose();
-    }
-    for (const texture of this.ownedTextures) {
-      texture.dispose();
-    }
   }
 }

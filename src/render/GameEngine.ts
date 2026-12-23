@@ -2,21 +2,18 @@ import type Stats from 'stats-gl';
 import * as THREE from 'three';
 import type { AudioManager } from '../audio/AudioManager';
 import type { InputManager } from '../input/InputManager';
-import { LocalSession } from '../session/LocalSession';
-import type { SessionDriver } from '../session/SessionDriver';
 import { getStandings } from '../sim/standings';
-import { createTrack } from '../sim/track';
+import type { TrackDefinition } from '../sim/track';
 import {
   FIXED_DT,
   MAX_FRAME_DT,
-  PLAYER_CAR_ID,
+  PLACING_TICKS,
+  WINDING_TICKS,
   type WorldSnapshot,
 } from '../sim/types';
 import { useGameStore } from '../store/gameStore';
-import type { CarVisualRig } from './CarVisualRig';
-import { RoomBuilder } from './RoomBuilder';
-import { TrackBuilder } from './TrackBuilder';
-import { createToyRig } from './toys/createToyRig';
+import { ChaseCamera } from './ChaseCamera';
+import { Stage } from './Stage';
 
 const TELEMETRY_INTERVAL_MS = 100;
 const SHADOW_MAP_SIZE = 1024;
@@ -26,9 +23,7 @@ const SHADOW_TEXEL = (SHADOW_HALF_EXTENT * 2) / SHADOW_MAP_SIZE;
 const SHADOW_LEAD = 22;
 /** High enough above the furniture, steep enough to keep the start sunlit. */
 const SUN_OFFSET = new THREE.Vector3(72, 120, 30);
-const HAZE_COLOR = 0xd2b98e;
-/** Camera catch-up rate [1/s]; the same feel at 60 and 240 Hz. */
-const CAMERA_FOLLOW_RATE = 7.7;
+const CLEAR_HAZE = new THREE.Fog(0xd2b98e, 60, 420);
 const MAX_DPR_TOUCH = 1.5;
 const MAX_DPR_DESKTOP = 2.0;
 
@@ -47,18 +42,14 @@ export class GameEngine {
   private readonly audio: AudioManager;
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene: THREE.Scene;
-  private readonly camera: THREE.PerspectiveCamera;
+  private readonly chase: ChaseCamera;
+  /** The background has the same colour, so walls far away melt into it. */
+  private readonly haze = CLEAR_HAZE.clone();
   private readonly sunLight: THREE.DirectionalLight;
-  /** One toy for every car, in the order of snapshot.cars. */
-  private readonly rigs: readonly CarVisualRig[];
-  private readonly playerIndex: number;
-  private readonly trackBuilder: TrackBuilder;
-  private readonly room: RoomBuilder;
-  private readonly session: SessionDriver;
+  private stage: Stage;
+  private pickedTrack: TrackDefinition | null = null;
 
   // Pre-allocated scratch vectors to avoid per-frame GC allocations
-  private readonly cameraTargetPos = new THREE.Vector3();
-  private readonly cameraLookAt = new THREE.Vector3();
   private readonly shadowFocus = new THREE.Vector3();
   /** World directions of the shadow map's horizontal and vertical axis. */
   private readonly shadowRight = new THREE.Vector3(0, 1, 0)
@@ -77,7 +68,6 @@ export class GameEngine {
   private raceId = 0;
   private reportedLaps = 0;
   private reportedFinishers = 0;
-  private cameraNeedsSnap = true;
   private frameTimeAvgMs = 16.67;
   private currentDpr = 1;
   private maxDpr = 1.5;
@@ -95,9 +85,6 @@ export class GameEngine {
     this.host = host;
     this.inputManager = inputManager;
     this.audio = audio;
-    const { track: definition, racers } = useGameStore.getState();
-    const track = createTrack(definition);
-    this.session = new LocalSession(track, racers);
 
     this.maxDpr = readMaxDpr();
     this.currentDpr = this.maxDpr;
@@ -114,14 +101,13 @@ export class GameEngine {
     host.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(HAZE_COLOR);
-    this.scene.fog = new THREE.Fog(HAZE_COLOR, 60, 420);
+    this.scene.background = this.haze.color;
+    this.scene.fog = this.haze;
 
     const aspect = host.clientWidth / Math.max(1, host.clientHeight);
-    this.camera = new THREE.PerspectiveCamera(62, aspect, 0.5, 300);
-    this.camera.position.set(0, 6.5, 11);
+    this.chase = new ChaseCamera(aspect);
 
-    const hemiLight = new THREE.HemisphereLight(0xfff1d8, 0x9a7650, 1.7);
+    const hemiLight = new THREE.HemisphereLight(0xfff1d8, 0xc49a6c, 1.75);
     this.scene.add(hemiLight);
 
     this.sunLight = new THREE.DirectionalLight(0xffe3b5, 2.2);
@@ -137,17 +123,7 @@ export class GameEngine {
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
-    this.room = new RoomBuilder();
-    this.scene.add(this.room.root);
-
-    this.trackBuilder = new TrackBuilder(track);
-    this.scene.add(this.trackBuilder.root);
-
-    this.rigs = racers.map(({ toy }) => createToyRig(toy));
-    this.playerIndex = racers.findIndex(({ id }) => id === PLAYER_CAR_ID);
-    for (const { root } of this.rigs) {
-      this.scene.add(root);
-    }
+    this.stage = this.createStage();
 
     this.handleResize = () => {
       const width = this.host.clientWidth;
@@ -161,8 +137,9 @@ export class GameEngine {
       this.maxDpr = maxDpr;
       this.renderer.setPixelRatio(this.currentDpr);
       this.renderer.setSize(width, height);
-      this.camera.aspect = width / height;
-      this.camera.updateProjectionMatrix();
+      const { camera } = this.chase;
+      camera.aspect = width / height;
+      camera.updateProjectionMatrix();
     };
 
     this.handleVisibilityChange = () => {
@@ -181,12 +158,21 @@ export class GameEngine {
     document.addEventListener('visibilitychange', this.handleVisibilityChange);
   }
 
+  /** Builds the picked track; the race on it can start a moment later. */
+  private createStage(): Stage {
+    const { track, racers } = useGameStore.getState();
+    const stage = new Stage(track, racers);
+    this.scene.add(stage.root);
+    this.haze.color.copy(CLEAR_HAZE.color);
+    this.haze.near = CLEAR_HAZE.near;
+    this.haze.far = CLEAR_HAZE.far;
+    this.chase.cut();
+    return stage;
+  }
+
   async init(): Promise<void> {
-    await this.session.init();
-    if (this.disposed) {
-      this.session.dispose();
-      return;
-    }
+    await this.stage.init();
+    if (this.disposed) return;
 
     if (import.meta.env.DEV) {
       void this.initDevStats();
@@ -250,66 +236,72 @@ export class GameEngine {
       }
     }
 
-    const { phase, raceId } = useGameStore.getState();
+    const { phase, raceId, track } = useGameStore.getState();
     const clampedDt = Math.min(rawDtSec, MAX_FRAME_DT);
+
+    if (track !== this.stage.definition) {
+      // Building a stage blocks the page, so the menu shows the pick first
+      const isShown = track === this.pickedTrack;
+      this.pickedTrack = track;
+      if (!isShown) return;
+      this.stage.dispose();
+      this.stage = this.createStage();
+      void this.stage.init();
+    }
+    const { stage } = this;
+    if (!stage.isReady) return;
 
     if (raceId !== this.raceId) {
       this.raceId = raceId;
-      this.session.restart();
+      stage.restart();
       this.accumulator = 0;
       this.reportedLaps = 0;
       this.reportedFinishers = 0;
-      this.cameraNeedsSnap = true;
+      this.chase.cut();
     }
 
     // The race goes on behind the results
     if (phase === 'racing' || phase === 'finished') {
       this.accumulator += clampedDt;
       while (this.accumulator >= FIXED_DT) {
-        const input = this.inputManager.sampleCommand(this.session.getTick());
-        this.audio.playTick(this.session.step(input));
+        const input = this.inputManager.sampleCommand(stage.session.getTick());
+        this.audio.playTick(stage.session.step(input));
         this.accumulator -= FIXED_DT;
       }
     }
 
-    const prev = this.session.getPreviousSnapshot();
-    const curr = this.session.getCurrentSnapshot();
-    const alpha = this.accumulator / FIXED_DT;
-    for (let i = 0; i < this.rigs.length; i += 1) {
-      this.rigs[i].syncFromSnapshot(prev.cars[i], curr.cars[i], alpha);
+    stage.sync(this.accumulator / FIXED_DT, clampedDt);
+    const { player } = stage;
+    if (phase === 'menu') {
+      this.chase.tour(stage.track, clampedDt);
+      this.chase.camera.getWorldDirection(this.shadowFocus);
+      this.shadowFocus
+        .multiplyScalar(SHADOW_LEAD)
+        .add(this.chase.camera.position);
+    } else {
+      const { tick, race } = stage.session.getCurrentSnapshot();
+      if (race.countdownTicks > WINDING_TICKS) {
+        const ticks = tick + this.accumulator / FIXED_DT;
+        this.chase.intro(stage.track, ticks / PLACING_TICKS);
+      } else {
+        this.chase.follow(player, clampedDt);
+      }
+      this.shadowFocus
+        .copy(player.forward)
+        .setY(0)
+        .multiplyScalar(SHADOW_LEAD)
+        .add(player.root.position);
     }
-
-    const { position, rotation } = this.rigs[this.playerIndex].root;
-    const sinY = Math.sin(rotation.y);
-    const cosY = Math.cos(rotation.y);
-
-    this.cameraTargetPos.set(
-      position.x + sinY * 10.5,
-      position.y + 5.2,
-      position.z + cosY * 10.5,
-    );
-    this.camera.position.lerp(
-      this.cameraTargetPos,
-      this.cameraNeedsSnap ? 1 : 1 - Math.exp(-CAMERA_FOLLOW_RATE * clampedDt),
-    );
-    this.cameraNeedsSnap = false;
-
-    this.cameraLookAt.set(
-      position.x - sinY * 2.5,
-      position.y + 1.0,
-      position.z - cosY * 2.5,
-    );
-    this.camera.lookAt(this.cameraLookAt);
-
-    this.shadowFocus.set(
-      position.x - sinY * SHADOW_LEAD,
-      position.y,
-      position.z - cosY * SHADOW_LEAD,
-    );
     this.aimSun(this.shadowFocus);
-    this.reportRace(nowMs, curr);
+    stage.adaptToCamera(
+      clampedDt,
+      this.chase.camera.position,
+      this.haze,
+      CLEAR_HAZE,
+    );
+    this.reportRace(nowMs, stage.session.getCurrentSnapshot());
 
-    this.renderer.render(this.scene, this.camera);
+    this.renderer.render(this.scene, this.chase.camera);
     this.stats?.update();
   }
 
@@ -339,7 +331,7 @@ export class GameEngine {
   private reportRace(nowMs: number, snapshot: WorldSnapshot): void {
     const store = useGameStore.getState();
     const { race, cars } = snapshot;
-    const car = cars[this.playerIndex];
+    const car = cars[this.stage.playerIndex];
     const { lapTimesMs } = car;
 
     if (lapTimesMs.length > this.reportedLaps) {
@@ -399,13 +391,7 @@ export class GameEngine {
       this.stats = null;
     }
 
-    for (const rig of this.rigs) {
-      rig.dispose();
-    }
-    this.trackBuilder.dispose();
-    this.room.dispose();
-
-    this.session.dispose();
+    this.stage.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();
   }

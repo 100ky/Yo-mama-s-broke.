@@ -46,7 +46,9 @@ export class AudioManager {
     this.worker.postMessage(Howler.ctx?.sampleRate ?? 44100);
 
     this.unsubscribe = useGameStore.subscribe((state, previous) => {
-      if (state.raceId !== previous.raceId) this.mixer.reset();
+      if (state.raceId !== previous.raceId)
+        this.mixer.reset(state.track.waterY);
+      if (state.track !== previous.track) this.unlock();
       if (state.phase !== previous.phase && state.phase !== 'finished') {
         // The player pressed a button, so nothing old may sound any more
         this.unlock();

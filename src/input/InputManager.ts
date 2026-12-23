@@ -11,12 +11,15 @@ export class InputManager {
 
   constructor() {
     this.handleKeyDown = (event: KeyboardEvent) => {
+      // Arrows also pick the track in the menu
+      const isPicking = event.target instanceof HTMLInputElement;
       if (
-        event.code === 'ArrowUp' ||
-        event.code === 'ArrowDown' ||
-        event.code === 'ArrowLeft' ||
-        event.code === 'ArrowRight' ||
-        event.code === 'Space'
+        !isPicking &&
+        (event.code === 'ArrowUp' ||
+          event.code === 'ArrowDown' ||
+          event.code === 'ArrowLeft' ||
+          event.code === 'ArrowRight' ||
+          event.code === 'Space')
       ) {
         event.preventDefault();
       }

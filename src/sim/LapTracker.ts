@@ -19,8 +19,10 @@ export class LapTracker {
   /** When the current lap started; the total time once the car has finished. */
   lapStartMs = 0;
 
+  /** Where the car is on the track. */
+  position: TrackPosition;
+
   private readonly track: Track;
-  private position: TrackPosition;
   /** Forward crossings of the start line minus the backward ones. */
   private crossings: number;
   private furthestProgress: number;
@@ -35,10 +37,6 @@ export class LapTracker {
 
   get isFinished(): boolean {
     return this.lapTimesMs.length >= this.track.laps;
-  }
-
-  get lateral(): number {
-    return this.position.lateral;
   }
 
   /** Call once per tick with the time since GO at the end of that tick. */

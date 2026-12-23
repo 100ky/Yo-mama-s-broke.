@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Standing } from '../sim/standings';
+import { AQUARIUM_TRACK, SNACK_TRACK } from '../sim/tracks';
 import { type GameTelemetry, useGameStore } from '../store/gameStore';
 import { type Cue, getCues } from './cues';
 
@@ -28,29 +29,42 @@ const results = (...ids: string[]): Standing[] =>
 describe('getCues', () => {
   beforeEach(() => {
     store().returnToMenu();
-    useGameStore.setState({ bestLapMs: 20_000 });
+    useGameStore.setState({
+      track: SNACK_TRACK,
+      bestLapsMs: { snack: 20_000 },
+    });
   });
 
   it('winds the toys up higher and higher and lets them go', () => {
-    expect(names(() => store().startRace())).toEqual(['click', 'windUp']);
+    expect(names(() => store().startRace())).toEqual(['click']);
     const cues = hear(() => {
-      for (const countdown of [3, 3, 2, 2, 1, 1, 0, 0]) {
+      for (const countdown of [5, 4, 3, 3, 2, 2, 1, 1, 0, 0]) {
         sendTelemetry({ countdown });
       }
     });
     expect(cues.map(({ sound }) => sound)).toEqual([
       'windUp',
       'windUp',
+      'windUp',
       'start',
     ]);
-    expect(cues[0].rate).toBeGreaterThan(1);
-    expect(cues[1].rate).toBeGreaterThan(cues[0].rate ?? 0);
+    const rates = cues.map(({ rate = 0 }) => rate);
+    expect(rates[0]).toBe(1);
+    expect(rates[1]).toBeGreaterThan(rates[0]);
+    expect(rates[2]).toBeGreaterThan(rates[1]);
   });
 
-  it('starts the countdown again after a restart during it', () => {
+  it('winds up again after a restart during the countdown', () => {
     store().startRace();
+    sendTelemetry({ countdown: 3 });
     store().togglePause();
-    expect(names(() => store().startRace())).toEqual(['click', 'windUp']);
+    expect(names(() => store().startRace())).toEqual(['click']);
+    expect(names(() => sendTelemetry({ countdown: 3 }))).toEqual(['windUp']);
+  });
+
+  it('answers a pick of another track', () => {
+    expect(names(() => store().pickTrack(AQUARIUM_TRACK))).toEqual(['click']);
+    expect(names(() => store().pickTrack(AQUARIUM_TRACK))).toEqual([]);
   });
 
   it('answers the buttons of the pause', () => {

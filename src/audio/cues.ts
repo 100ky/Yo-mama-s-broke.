@@ -1,6 +1,8 @@
-import { PLAYER_CAR_ID } from '../sim/types';
+import { FIXED_DT, PLAYER_CAR_ID, WINDING_TICKS } from '../sim/types';
 import type { GameStoreState } from '../store/gameStore';
 import type { PlayedSound } from './RaceMixer';
+
+const WINDING_SECONDS = WINDING_TICKS * FIXED_DT;
 
 /** Plays as drawn unless it says otherwise. */
 export type Cue = Pick<PlayedSound, 'sound'> & Partial<PlayedSound>;
@@ -11,25 +13,26 @@ export function getCues(
   previous: GameStoreState,
 ): Cue[] {
   const cues: Cue[] = [];
-  const { phase, countdown, raceId, lapTimesMs, standings } = state;
+  const { phase, countdown, track, lapTimesMs, standings } = state;
 
   // The player pressed something, only the finish comes on its own
-  if (phase !== previous.phase && phase !== 'finished') {
+  const isPressed = phase !== previous.phase && phase !== 'finished';
+  if (isPressed || track !== previous.track) {
     cues.push({ sound: 'click' });
   }
 
-  const isNewRace = raceId !== previous.raceId;
-  if (phase === 'racing' && (isNewRace || countdown !== previous.countdown)) {
-    if (countdown > 0) {
-      // Every turn of the key sounds a whole tone higher
-      cues.push({ sound: 'windUp', rate: 2 ** ((3 - countdown) / 6) });
-    } else {
+  if (phase === 'racing' && countdown !== previous.countdown) {
+    if (countdown === 0) {
       cues.push({ sound: 'start' });
+    } else if (countdown <= WINDING_SECONDS) {
+      // Every turn of the key sounds a whole tone higher
+      const turn = WINDING_SECONDS - countdown;
+      cues.push({ sound: 'windUp', rate: 2 ** (turn / 6) });
     }
   }
 
   if (lapTimesMs.length > previous.lapTimesMs.length) {
-    const isRecord = state.bestLapMs !== previous.bestLapMs;
+    const isRecord = state.bestLapsMs !== previous.bestLapsMs;
     cues.push({ sound: isRecord ? 'record' : 'lap' });
   }
 

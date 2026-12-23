@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { createPrng } from '../sim/prng';
 import { offsetFromCentre, type Track, type TrackSample } from '../sim/track';
 import type { Vec3 } from '../sim/types';
-import { SceneryBatch } from './SceneryBatch';
+import { SCENERY_TILE, SceneryBatch } from './SceneryBatch';
 import { createSlotTrackTexture } from './textures';
 
 /**
@@ -17,12 +17,19 @@ const BLOCK_JOINT = 0.02;
 /** Bends below this radius get red and cream blocks on the outside. */
 const WARNING_BEND_RADIUS = 13;
 
+/** Plastic pieces of the track, visible where it leaves the floor. */
+export const DECK_THICKNESS = 0.55;
+/** Lower parts of the road lie on the floor and hide their sides [m]. */
+const MIN_DECK_Y = 0.05;
+
 const LINE_WIDTH = 0.25;
 const KERB_WIDTH = 0.8;
 const PAINT_Y = 0.015;
 /** Samples per piece of the slot-car track; one piece is one texture tile. */
 const PIECE_SAMPLES = 4;
 const ROAD_STRIPS = 4;
+/** Arrows painted in front of a jump: how many samples, from the edge back. */
+const ARROW_SAMPLES = 7;
 
 const GATE_HEIGHT = 7.5;
 const GATE_BLOCK = 1.5;
@@ -32,6 +39,8 @@ const CREAM = new THREE.Color(0xf1e6c8);
 const RED = new THREE.Color(0xc23a2c);
 const BLACK = new THREE.Color(0x2a2624);
 const RULER = new THREE.Color(0xe3b04b);
+const DECK = new THREE.Color(0x3b3c42);
+const ARROW = new THREE.Color(0xf2b632);
 const BARE_WOOD = [0xd9b27c, 0xcfa56d, 0xe0bd8a].map((c) => new THREE.Color(c));
 const PAINTED_WOOD = [0xb9412f, 0xd9a032, 0x3f7486, 0x5e8a4c].map(
   (c) => new THREE.Color(c),
@@ -41,11 +50,23 @@ const PAINTED_WOOD = [0xb9412f, 0xd9a032, 0x3f7486, 0x5e8a4c].map(
 function place(
   sample: TrackSample,
   right: number,
-  y: number,
+  up: number,
   forward = 0,
 ): Vec3 {
-  const { x, z } = offsetFromCentre(sample, right);
-  return { x: x + sample.dirX * forward, y, z: z + sample.dirZ * forward };
+  const { x, y, z } = offsetFromCentre(sample, right);
+  return {
+    x: x + sample.dirX * forward,
+    y: y + up,
+    z: z + sample.dirZ * forward,
+  };
+}
+
+function mix(a: Vec3, b: Vec3, t: number): Vec3 {
+  return {
+    x: a.x + (b.x - a.x) * t,
+    y: a.y + (b.y - a.y) * t,
+    z: a.z + (b.z - a.z) * t,
+  };
 }
 
 /** Everything that follows the centreline: road, kerbs, barriers, start gate. */
@@ -69,25 +90,28 @@ export class TrackBuilder {
 
     const road = new SceneryBatch();
     this.addRoad(road);
-    this.addMesh('track_road', road, roadMat);
+    this.addMesh('track_road', road.build(), roadMat);
 
     const paint = new SceneryBatch();
     this.addKerbs(paint);
     this.addStartLine(paint);
-    this.addMesh('track_paint', paint, paintMat);
+    this.addJumpArrows(paint);
+    this.addMesh('track_paint', paint.build(), paintMat);
 
     const blocks = new SceneryBatch();
+    this.addDeck(blocks);
     this.addBarriers(blocks);
     this.addStartGate(blocks);
-    this.addMesh('track_blocks', blocks, paintMat).castShadow = true;
+    for (const tile of blocks.buildTiles(SCENERY_TILE)) {
+      this.addMesh('track_blocks', tile, paintMat).castShadow = true;
+    }
   }
 
   private addMesh(
     name: string,
-    batch: SceneryBatch,
+    geometry: THREE.BufferGeometry,
     material: THREE.Material,
   ): THREE.Mesh {
-    const geometry = batch.build();
     this.ownedGeometries.push(geometry);
     const mesh = new THREE.Mesh(geometry, material);
     mesh.name = name;
@@ -101,11 +125,13 @@ export class TrackBuilder {
     return colors[Math.floor(this.prng.next() * colors.length)];
   }
 
+  /** Visits all pieces of the road, but not the gaps. */
   private forEachSegment(
     visit: (from: TrackSample, to: TrackSample, index: number) => void,
   ): void {
     const { samples } = this.track;
     for (let i = 0; i < samples.length; i += 1) {
+      if (!samples[i].hasRoad) continue;
       visit(samples[i], samples[(i + 1) % samples.length], i);
     }
   }
@@ -183,6 +209,108 @@ export class TrackBuilder {
     }
   }
 
+  /** Arrows lead to every edge of the road, which has a striped rim. */
+  private addJumpArrows(batch: SceneryBatch): void {
+    const { samples, roadHalfWidth } = this.track;
+    const count = samples.length;
+    const at = (index: number) => samples[(index + count) % count];
+    const addStripes = (from: TrackSample, to: TrackSample, t: number) => {
+      const stripes = 10;
+      const width = (roadHalfWidth * 2) / stripes;
+      for (let i = 0; i < stripes; i += 1) {
+        const left = -roadHalfWidth + i * width;
+        batch.addQuad(
+          [
+            place(from, left, PAINT_Y * 2),
+            place(from, left + width, PAINT_Y * 2),
+            mix(
+              place(from, left + width, PAINT_Y * 2),
+              place(to, left + width, PAINT_Y * 2),
+              t,
+            ),
+            mix(
+              place(from, left, PAINT_Y * 2),
+              place(to, left, PAINT_Y * 2),
+              t,
+            ),
+          ],
+          i % 2 === 0 ? RED : CREAM,
+        );
+      }
+    };
+
+    samples.forEach(({ hasRoad }, edge) => {
+      if (hasRoad || !at(edge - 1).hasRoad) return;
+      let landing = edge;
+      while (!at(landing).hasRoad) landing += 1;
+      addStripes(at(edge - 1), at(edge), 1);
+      addStripes(at(landing), at(landing + 1), 0.5);
+
+      for (let i = 2; i <= ARROW_SAMPLES; i += 2) {
+        const back = at(edge - i - 1);
+        const front = at(edge - i);
+        for (const side of [-1, 1]) {
+          // One half of the arrow; the order keeps its front up
+          const inner = [place(back, 0, PAINT_Y), place(front, 0, PAINT_Y)];
+          const outer = [
+            mix(
+              place(back, side * 2.6, PAINT_Y),
+              place(at(edge - i - 2), side * 2.6, PAINT_Y),
+              0.8,
+            ),
+            mix(
+              place(front, side * 2.6, PAINT_Y),
+              place(back, side * 2.6, PAINT_Y),
+              0.8,
+            ),
+          ];
+          batch.addQuad(
+            side < 0
+              ? [outer[0], inner[0], inner[1], outer[1]]
+              : [inner[0], outer[0], outer[1], inner[1]],
+            ARROW,
+          );
+        }
+      }
+    });
+  }
+
+  /** Sides and the bottom of the track where it is up in the air. */
+  private addDeck(batch: SceneryBatch): void {
+    const { samples, roadHalfWidth } = this.track;
+    const edge = roadHalfWidth + WALL_GAP + BLOCK_DEPTH;
+    const count = samples.length;
+    this.forEachSegment((from, to, i) => {
+      if (Math.max(from.y, to.y) < MIN_DECK_Y) return;
+      const frame = (sample: TrackSample) => ({
+        left: place(sample, -edge, -0.01),
+        right: place(sample, edge, -0.01),
+        lowLeft: place(sample, -edge, -DECK_THICKNESS),
+        lowRight: place(sample, edge, -DECK_THICKNESS),
+      });
+      const a = frame(from);
+      const b = frame(to);
+      // The road hides the top but for the strips under the barriers
+      for (const side of [-1, 1]) {
+        const [outer, inner] = [edge, roadHalfWidth].map((lateral) => [
+          place(from, side * lateral, -0.01),
+          place(to, side * lateral, -0.01),
+        ]);
+        const [left, right] = side < 0 ? [outer, inner] : [inner, outer];
+        batch.addQuad([left[0], right[0], right[1], left[1]], DECK);
+      }
+      batch.addQuad([a.lowRight, a.lowLeft, b.lowLeft, b.lowRight], DECK);
+      batch.addQuad([a.lowRight, b.lowRight, b.right, a.right], DECK);
+      batch.addQuad([b.lowLeft, a.lowLeft, a.left, b.left], DECK);
+      if (!samples[(i + 1) % count].hasRoad) {
+        batch.addQuad([b.lowRight, b.lowLeft, b.left, b.right], DECK);
+      }
+      if (!samples[(i + count - 1) % count].hasRoad) {
+        batch.addQuad([a.lowLeft, a.lowRight, a.right, a.left], DECK);
+      }
+    });
+  }
+
   /** Both edges of the road are lined with wooden toy blocks. */
   private addBarriers(batch: SceneryBatch): void {
     const near = this.track.roadHalfWidth + WALL_GAP;
@@ -196,11 +324,8 @@ export class TrackBuilder {
         );
         const left = Math.min(side * near, side * far);
         const right = Math.max(side * near, side * far);
-        const between = (lateral: number, t: number): Vec3 => {
-          const a = place(from, lateral, 0);
-          const b = place(to, lateral, 0);
-          return { x: a.x + (b.x - a.x) * t, y: 0, z: a.z + (b.z - a.z) * t };
-        };
+        const between = (lateral: number, t: number) =>
+          mix(place(from, lateral, 0), place(to, lateral, 0), t);
         batch.addPrism(
           [
             between(left, BLOCK_JOINT),
@@ -222,11 +347,11 @@ export class TrackBuilder {
     const reach = this.track.roadHalfWidth + WALL_GAP + BLOCK_DEPTH + 1;
 
     for (const side of [-1, 1]) {
-      const { x, z } = place(line, side * reach, 0);
-      for (let y = 0; y < GATE_HEIGHT; y += GATE_BLOCK) {
+      const { x, y, z } = place(line, side * reach, 0);
+      for (let height = 0; height < GATE_HEIGHT; height += GATE_BLOCK) {
         batch.addTurnedBox(
           x,
-          y,
+          y + height,
           z,
           yaw + this.prng.range(-0.2, 0.2),
           [GATE_BLOCK, GATE_BLOCK, GATE_BLOCK],
@@ -238,7 +363,7 @@ export class TrackBuilder {
     const half = reach + 1.4;
     batch.addTurnedBox(
       line.x,
-      GATE_HEIGHT,
+      line.y + GATE_HEIGHT,
       line.z,
       yaw,
       [half * 2, 1.3, 0.16],

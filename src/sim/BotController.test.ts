@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { BotController } from './BotController';
 import { SimulationWorld } from './SimulationWorld';
-import { createTrack, LIVING_ROOM_TRACK } from './track';
+import { createTrack } from './track';
+import { LIVING_ROOM_TRACK } from './tracks';
 import type { CarInput, WorldSnapshot } from './types';
 
 const track = createTrack({ ...LIVING_ROOM_TRACK, laps: 1 });

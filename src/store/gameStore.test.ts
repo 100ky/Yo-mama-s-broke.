@@ -1,18 +1,20 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { useGameStore } from './gameStore';
+import { AQUARIUM_TRACK, SNACK_TRACK } from '../sim/tracks';
+import { getBestLapMs, useGameStore } from './gameStore';
 
 const store = () => useGameStore.getState();
 
 describe('lap records', () => {
   beforeEach(() => {
-    useGameStore.setState({ bestLapMs: null });
+    useGameStore.setState({ track: SNACK_TRACK, bestLapsMs: {} });
     store().startRace();
   });
 
   it('takes the first lap ever as the record', () => {
+    expect(getBestLapMs(store())).toBeNull();
     store().completeLap(20_000);
     expect(store()).toMatchObject({
-      bestLapMs: 20_000,
+      bestLapsMs: { snack: 20_000 },
       lastLapDeltaMs: null,
       isNewRecord: true,
     });
@@ -21,9 +23,25 @@ describe('lap records', () => {
   it('measures every lap against the record it had to beat', () => {
     store().completeLap(20_000);
     store().completeLap(20_300);
-    expect(store()).toMatchObject({ bestLapMs: 20_000, lastLapDeltaMs: 300 });
+    expect(store().lastLapDeltaMs).toBe(300);
+    expect(getBestLapMs(store())).toBe(20_000);
     store().completeLap(19_500);
-    expect(store()).toMatchObject({ bestLapMs: 19_500, lastLapDeltaMs: -500 });
+    expect(store().lastLapDeltaMs).toBe(-500);
+    expect(getBestLapMs(store())).toBe(19_500);
+  });
+
+  it('has a record of its own for every track', () => {
+    store().completeLap(15_000);
+    store().pickTrack(AQUARIUM_TRACK);
+    store().startRace();
+    expect(getBestLapMs(store())).toBeNull();
+
+    store().completeLap(17_000);
+    expect(store()).toMatchObject({
+      bestLapsMs: { snack: 15_000, aquarium: 17_000 },
+      lastLapDeltaMs: null,
+      isNewRecord: true,
+    });
   });
 
   it('keeps the record but not the laps when a new race starts', () => {
@@ -33,7 +51,7 @@ describe('lap records', () => {
     expect(store()).toMatchObject({
       phase: 'racing',
       raceId: raceId + 1,
-      bestLapMs: 20_000,
+      bestLapsMs: { snack: 20_000 },
       isNewRecord: false,
       lapTimesMs: [],
     });

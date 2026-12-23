@@ -1,16 +1,35 @@
+import { LIVING_ROOM_TRACK } from '../sim/tracks';
+
 const SAVE_KEY = 'yo-mamas-broke-save-v1';
 
 export interface SaveData {
-  version: 1;
-  bestLapMs: number | null;
+  version: 2;
+  /** Best laps by the id of the track [ms]. */
+  bestLapsMs: Readonly<Record<string, number>>;
   muted: boolean;
 }
 
-const DEFAULT_SAVE: SaveData = {
-  version: 1,
-  bestLapMs: null,
-  muted: false,
-};
+/** Anything can be missing or damaged. */
+interface StoredSave {
+  version?: unknown;
+  /** Version 1 was saved when there was only the living room. */
+  bestLapMs?: unknown;
+  bestLapsMs?: Record<string, unknown>;
+  muted?: unknown;
+}
+
+function readSave(json: string): SaveData | null {
+  const { version, bestLapMs, bestLapsMs, muted }: StoredSave =
+    JSON.parse(json);
+  if (version !== 1 && version !== 2) return null;
+
+  const records: Record<string, number> = {};
+  const stored = { [LIVING_ROOM_TRACK.id]: bestLapMs, ...bestLapsMs };
+  for (const [trackId, lapMs] of Object.entries(stored)) {
+    if (typeof lapMs === 'number') records[trackId] = lapMs;
+  }
+  return { version: 2, bestLapsMs: records, muted: Boolean(muted) };
+}
 
 /** Ask browser to protect client storage from eviction (mitigates iOS Safari ITP 7-day purge). */
 export async function requestPersistentStorage(): Promise<boolean> {
@@ -25,18 +44,13 @@ export async function requestPersistentStorage(): Promise<boolean> {
 }
 
 export function loadSave(): SaveData {
+  let save: SaveData | null = null;
   try {
-    const raw = window.localStorage.getItem(SAVE_KEY);
-    if (!raw) return { ...DEFAULT_SAVE };
-    const parsed = JSON.parse(raw) as Partial<SaveData>;
-    return {
-      version: 1,
-      bestLapMs: typeof parsed.bestLapMs === 'number' ? parsed.bestLapMs : null,
-      muted: Boolean(parsed.muted),
-    };
+    save = readSave(window.localStorage.getItem(SAVE_KEY) ?? '{}');
   } catch {
-    return { ...DEFAULT_SAVE };
+    // A blocked storage or a damaged save are the same as none
   }
+  return save ?? { version: 2, bestLapsMs: {}, muted: false };
 }
 
 export function writeSave(data: SaveData): void {
@@ -53,14 +67,8 @@ export function exportSaveCode(data: SaveData): string {
 
 export function importSaveCode(code: string): SaveData | null {
   try {
-    const parsed = JSON.parse(window.atob(code.trim())) as Partial<SaveData>;
-    if (parsed.version !== 1) return null;
-    const save: SaveData = {
-      version: 1,
-      bestLapMs: typeof parsed.bestLapMs === 'number' ? parsed.bestLapMs : null,
-      muted: Boolean(parsed.muted),
-    };
-    writeSave(save);
+    const save = readSave(window.atob(code.trim()));
+    if (save) writeSave(save);
     return save;
   } catch {
     return null;

@@ -4,6 +4,9 @@ import type { Vec3 } from '../sim/types';
 type Range = readonly [min: number, max: number];
 type Uv = readonly [u: number, v: number];
 
+/** Size of the tiles into which big scenery is split [m]. */
+export const SCENERY_TILE = 56;
+
 const NO_UVS: readonly Uv[] = [
   [0, 0],
   [0, 0],
@@ -139,6 +142,21 @@ export class SceneryBatch {
     geometry.dispose();
   }
 
+  /** Copies another batch, built around the origin, to its place in this one. */
+  addBatch(part: SceneryBatch, placement: THREE.Matrix4): void {
+    const first = this.positions.length / 3;
+    const vector = new THREE.Vector3();
+    for (let i = 0; i < part.positions.length; i += 3) {
+      vector.fromArray(part.positions, i).applyMatrix4(placement);
+      this.positions.push(vector.x, vector.y, vector.z);
+      vector.fromArray(part.normals, i).transformDirection(placement);
+      this.normals.push(vector.x, vector.y, vector.z);
+    }
+    for (const value of part.colors) this.colors.push(value);
+    for (const value of part.uvs) this.uvs.push(value);
+    for (const index of part.indices) this.indices.push(first + index);
+  }
+
   build(): THREE.BufferGeometry {
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute(
@@ -156,5 +174,45 @@ export class SceneryBatch {
     geometry.setAttribute('uv', new THREE.Float32BufferAttribute(this.uvs, 2));
     geometry.setIndex(this.indices);
     return geometry;
+  }
+
+  /**
+   * Splits the shapes by their place on the plan into geometries that share the
+   * vertices. Those out of sight are then skipped, unlike parts of a single one.
+   */
+  buildTiles(size: number): THREE.BufferGeometry[] {
+    const { positions, indices } = this;
+    const tiles = new Map<string, number[]>();
+    for (let i = 0; i < indices.length; i += 3) {
+      const corners = indices.slice(i, i + 3);
+      const [column, row] = [0, 2].map((axis) =>
+        Math.floor(
+          corners.reduce(
+            (sum, corner) => sum + positions[corner * 3 + axis],
+            0,
+          ) /
+            (3 * size),
+        ),
+      );
+      const key = `${column} ${row}`;
+      const tile = tiles.get(key);
+      if (tile) tile.push(...corners);
+      else tiles.set(key, corners);
+    }
+
+    const whole = this.build();
+    return [...tiles.values()].map((tile) => {
+      const geometry = new THREE.BufferGeometry();
+      for (const [name, attribute] of Object.entries(whole.attributes)) {
+        geometry.setAttribute(name, attribute);
+      }
+      geometry.setIndex(tile);
+      geometry.boundingSphere = new THREE.Sphere().setFromPoints(
+        tile.map((corner) =>
+          new THREE.Vector3().fromArray(positions, corner * 3),
+        ),
+      );
+      return geometry;
+    });
   }
 }

@@ -1,13 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import { createPrng } from './prng';
-import { COUNTDOWN_TICKS, SimulationWorld } from './SimulationWorld';
+import { SimulationWorld } from './SimulationWorld';
+import { createTrack, offsetFromCentre } from './track';
 import {
-  createTrack,
+  AQUARIUM_TRACK,
   LIVING_ROOM_TRACK,
-  locateOnTrack,
-  offsetFromCentre,
-} from './track';
-import type { CarSnapshot, WorldSnapshot } from './types';
+  SNACK_TRACK,
+  TRACKS,
+} from './tracks';
+import {
+  type CarSnapshot,
+  COUNTDOWN_TICKS,
+  WINDING_TICKS,
+  type WorldSnapshot,
+} from './types';
 
 const track = createTrack(LIVING_ROOM_TRACK);
 const sprint = createTrack({ ...LIVING_ROOM_TRACK, laps: 1 });
@@ -37,10 +43,10 @@ function skipCountdown(world: SimulationWorld): WorldSnapshot {
 }
 
 /** Flat-out driver that aims at a point ahead and drifts through sharp bends. */
-function autopilot(car: CarSnapshot, lane = 0) {
+function autopilot(car: CarSnapshot, lane = 0, { samples, spacing } = track) {
   const { x, z } = car.position;
-  const { segment } = locateOnTrack(track, x, z);
-  const ahead = track.samples[(segment + 5) % track.samples.length];
+  const segment = Math.floor(car.progress / spacing) + samples.length;
+  const ahead = samples[(segment + 5) % samples.length];
   const target = offsetFromCentre(ahead, lane);
   const turn = Math.atan2(x - target.x, z - target.z) - car.yaw;
   const error = Math.atan2(Math.sin(turn), Math.cos(turn));
@@ -129,26 +135,38 @@ describe('SimulationWorld', () => {
     });
   });
 
-  it('keeps the car between the walls whatever the driver does', async () => {
-    for (const seed of [4, 11, 23]) {
-      const prng = createPrng(seed);
-      await withWorld((world) => {
-        skipCountdown(world);
-        for (let i = 0; i < 60; i += 1) {
-          const input = {
-            throttle: prng.next() < 0.85 ? 1 : -1,
-            steer: Math.round(prng.range(-1.49, 1.49)),
-            drift: prng.next() < 0.4,
-          };
-          for (let tick = 0; tick < 20; tick += 1) {
-            const { x, z } = world.step([input]).cars[0].position;
-            const { lateral } = locateOnTrack(track, x, z);
-            expect(Math.abs(lateral)).toBeLessThan(track.roadHalfWidth);
-          }
-        }
-      });
-    }
-  });
+  it.each(TRACKS)(
+    'keeps the car between the walls of $name whatever the driver does',
+    async (definition) => {
+      const onTrack = createTrack(definition);
+      for (const seed of [4, 11, 23]) {
+        const prng = createPrng(seed);
+        await withWorld(
+          (world) => {
+            let [car] = skipCountdown(world).cars;
+            for (let i = 0; i < 90; i += 1) {
+              // Mostly along the track, so that the car gets somewhere
+              const isWild = prng.next() < 0.5;
+              const wild = {
+                throttle: prng.next() < 0.85 ? 1 : -1,
+                steer: Math.round(prng.range(-1.49, 1.49)),
+                drift: prng.next() < 0.4,
+              };
+              for (let tick = 0; tick < 20; tick += 1) {
+                const input = isWild ? wild : autopilot(car, 0, onTrack);
+                [car] = world.step([input]).cars;
+                expect(Math.abs(car.lateral)).toBeLessThan(
+                  onTrack.roadHalfWidth,
+                );
+              }
+            }
+          },
+          ['solo'],
+          onTrack,
+        );
+      }
+    },
+  );
 
   it('reports hits into the wall, but not free driving', async () => {
     await withWorld((world) => {
@@ -189,6 +207,70 @@ describe('SimulationWorld', () => {
   });
 });
 
+describe.each([SNACK_TRACK, AQUARIUM_TRACK])(
+  'SimulationWorld high above the floor of $name',
+  (definition) => {
+    const raised = createTrack(definition);
+    const { samples, spacing } = raised;
+    const edge = samples.findIndex(({ hasRoad }) => !hasRoad);
+    const landing = edge + samples.filter(({ hasRoad }) => !hasRoad).length;
+
+    /** Drives one lap, never faster than the given speed. */
+    const drive = (
+      topSpeed: number,
+      watch: (car: CarSnapshot, before: CarSnapshot) => void,
+    ) =>
+      withWorld(
+        (world) => {
+          let [car] = skipCountdown(world).cars;
+          for (let i = 0; i < 60 * 60 && car.progress < raised.length; i += 1) {
+            const before = car;
+            const throttle = car.speed < topSpeed ? 1 : 0;
+            const input = { ...autopilot(car, 0, raised), throttle };
+            [car] = world.step([input]).cars;
+            watch(car, before);
+          }
+          expect(car.lapTimesMs).toHaveLength(1);
+        },
+        ['solo'],
+        raised,
+      );
+
+    it('stays on the road up and down the slopes and flies over the gap', async () => {
+      let isOverGap = false;
+      await drive(26, (car) => {
+        expect(car.isHeld).toBe(false);
+        if (car.isGrounded) return;
+        expect(car.progress).toBeGreaterThan(edge * spacing - 4);
+        expect(car.progress).toBeLessThan(landing * spacing + 25);
+        isOverGap ||= car.progress > landing * spacing;
+      });
+      expect(isOverGap).toBe(true);
+    });
+
+    it('puts a car that was too slow back on the road behind the gap', async () => {
+      let lowest = Number.POSITIVE_INFINITY;
+      const rescues: CarSnapshot[] = [];
+      await drive(9, (car, before) => {
+        if (car.isHeld || before.isHeld) {
+          lowest = Math.min(lowest, before.position.y);
+        }
+        if (before.isHeld && !car.isHeld) rescues.push(car);
+      });
+
+      expect(rescues).toHaveLength(1);
+      const [{ progress, position, speed, up }] = rescues;
+      expect(progress).toBeGreaterThan(landing * spacing);
+      const { y } = samples[Math.round(progress / spacing)];
+      expect(position.y).toBeCloseTo(y, 0);
+      expect(speed).toBe(0);
+      expect(up.y).toBeGreaterThan(0.9);
+      // It has fallen well under the road first, or into the water
+      expect(lowest).toBeLessThan(raised.waterY ?? samples[edge].y - 6);
+    });
+  },
+);
+
 describe('SimulationWorld with more cars', () => {
   const placesOf = ({ cars }: WorldSnapshot) => cars.map(({ place }) => place);
   const distance = (a: CarSnapshot, b: CarSnapshot) =>
@@ -209,6 +291,33 @@ describe('SimulationWorld with more cars', () => {
         });
       },
       ['a', 'b', 'c', 'd'],
+    );
+  });
+
+  it('holds them over the grid until they are put down one by one', async () => {
+    await withWorld(
+      (world) => {
+        let latest = world.getSnapshot();
+        const landings = latest.cars.map(({ isHeld, position }) => {
+          expect(isHeld).toBe(true);
+          expect(position.y).toBeGreaterThan(5);
+          return 0;
+        });
+        while (latest.race.countdownTicks > WINDING_TICKS) {
+          latest = world.step([IDLE, IDLE, IDLE]);
+          latest.cars.forEach(({ isHeld }, i) => {
+            if (isHeld) landings[i] = latest.tick;
+          });
+        }
+        expect(landings).toEqual([...landings].sort((a, b) => a - b));
+        expect(new Set(landings).size).toBe(3);
+        for (const { isHeld, isGrounded, position } of latest.cars) {
+          expect(isHeld).toBe(false);
+          expect(isGrounded).toBe(true);
+          expect(position.y).toBeCloseTo(0, 1);
+        }
+      },
+      ['a', 'b', 'c'],
     );
   });
 

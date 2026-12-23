@@ -2,6 +2,11 @@ export const FIXED_DT = 1 / 60;
 export const TICK_MS = 1000 * FIXED_DT;
 export const MAX_FRAME_DT = 0.1;
 export const PLAYER_CAR_ID = 'player';
+/** The countdown begins with hands that put the cars on the grid one by one. */
+export const PLACING_TICKS = 132;
+/** Then they wind the cars up: 3, 2, 1. */
+export const WINDING_TICKS = 180;
+export const COUNTDOWN_TICKS = PLACING_TICKS + WINDING_TICKS;
 
 export interface Vec3 {
   x: number;
@@ -33,10 +38,14 @@ export interface CarSnapshot {
   id: string;
   position: Vec3;
   yaw: number;
+  /** Unit vector pointing out of the roof: the car leans with the road. */
+  up: Vec3;
   speed: number;
   steer: number;
   isDrifting: boolean;
   isGrounded: boolean;
+  /** A hand carries the car to the grid or back to the road it fell off. */
+  isHeld: boolean;
   /** Speed change from hitting a wall or a car in this tick [m/s], 0 without a hit. */
   impact: number;
   /** Bitmask of detached visual parts for future damage sync */
