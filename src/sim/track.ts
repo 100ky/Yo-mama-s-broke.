@@ -13,6 +13,10 @@ export interface TrackCorner {
   y?: number;
   /** The road breaks off here and goes on at the next corner. */
   jump?: boolean;
+  /** The road has no side barriers from this corner to the next one. */
+  openSides?: boolean;
+  /** Places a speed-boost pad centered on this corner. */
+  boost?: boolean;
 }
 
 export interface TrackDefinition {
@@ -22,6 +26,8 @@ export interface TrackDefinition {
   note: string;
   laps: number;
   roadHalfWidth: number;
+  /** Optional dynamic room preset used instead of the fixed track map. */
+  room?: 'playroom';
   /** Height of the water that cars can fall into [m], if there is some. */
   waterY?: number;
   /**
@@ -43,6 +49,8 @@ export interface TrackSample {
   curvature: number;
   /** False where cars have to fly to the next sample. */
   hasRoad: boolean;
+  /** False on jump gaps and open-sided bridge stretches. */
+  hasWalls: boolean;
 }
 
 export interface BoostPad {
@@ -92,7 +100,7 @@ export interface TriangleMesh {
 }
 
 /** Point of the centreline seen from above. */
-type PlanSample = Omit<TrackSample, 'y' | 'hasRoad'>;
+type PlanSample = Omit<TrackSample, 'y' | 'hasRoad' | 'hasWalls'>;
 
 interface CentrelinePiece {
   length: number;
@@ -105,6 +113,7 @@ interface HeightPoint {
   index: number;
   y: number;
   jump: boolean;
+  openSides: boolean;
 }
 
 const SAMPLE_SPACING = 2;
@@ -290,7 +299,7 @@ function buildProfile(
   points: readonly HeightPoint[],
   count: number,
   spacing: number,
-): Pick<TrackSample, 'y' | 'hasRoad'>[] {
+): Pick<TrackSample, 'y' | 'hasRoad' | 'hasWalls'>[] {
   const steps = points.map(({ index }, i) => {
     const next = points[(i + 1) % points.length];
     return (next.index - index + count) % count;
@@ -298,8 +307,10 @@ function buildProfile(
   const distances = steps.map((step) => step * spacing);
   const slopes = getSlopes(points, distances);
 
-  const profile = new Array<Pick<TrackSample, 'y' | 'hasRoad'>>(count);
-  points.forEach(({ index, y: fromY, jump }, i) => {
+  const profile = new Array<Pick<TrackSample, 'y' | 'hasRoad' | 'hasWalls'>>(
+    count,
+  );
+  points.forEach(({ index, y: fromY, jump, openSides }, i) => {
     const next = (i + 1) % points.length;
     const rise = points[next].y - fromY;
     for (let step = 0; step < steps[i]; step += 1) {
@@ -309,7 +320,11 @@ function buildProfile(
       const y = jump
         ? fromY + rise * t
         : fromY + rise * t * t * (3 - 2 * t) + bend;
-      profile[(index + step) % count] = { y, hasRoad: !jump };
+      profile[(index + step) % count] = {
+        y,
+        hasRoad: !jump,
+        hasWalls: !jump && !openSides,
+      };
     }
   });
   return profile;
@@ -320,9 +335,20 @@ function buildBoostPads(
   spacing: number,
   length: number,
   roadHalfWidth: number,
+  explicitBoostIndices: readonly number[] = [],
 ): BoostPad[] {
   const count = samples.length;
   const pads: BoostPad[] = [];
+
+  for (const idx of explicitBoostIndices) {
+    pads.push({
+      distance: Math.max(0, idx * spacing - 6),
+      length: 12,
+      lateral: 0,
+      halfWidth: roadHalfWidth * 0.65,
+      isJumpPad: false,
+    });
+  }
 
   for (let i = 0; i < count; i += 1) {
     if (!samples[i].hasRoad && samples[(i + count - 1) % count].hasRoad) {
@@ -392,12 +418,17 @@ export function createTrack(definition: TrackDefinition): Track {
 
   // Every corner has two pieces: the straight that leads to it and its arc
   let covered = 0;
-  const points = definition.corners.map(({ y = 0, jump = false }, i) => {
-    const middle =
-      covered + pieces[2 * i].length + pieces[2 * i + 1].length / 2;
-    covered += pieces[2 * i].length + pieces[2 * i + 1].length;
-    return { index: Math.round(middle / spacing) % count, y, jump };
-  });
+  const explicitBoostIndices: number[] = [];
+  const points = definition.corners.map(
+    ({ y = 0, jump = false, openSides = false, boost = false }, i) => {
+      const middle =
+        covered + pieces[2 * i].length + pieces[2 * i + 1].length / 2;
+      covered += pieces[2 * i].length + pieces[2 * i + 1].length;
+      const index = Math.round(middle / spacing) % count;
+      if (boost) explicitBoostIndices.push(index);
+      return { index, y, jump, openSides };
+    },
+  );
   const profile = buildProfile(points, count, spacing);
 
   const samples: TrackSample[] = [];
@@ -426,6 +457,7 @@ export function createTrack(definition: TrackDefinition): Track {
       spacing,
       length,
       definition.roadHalfWidth,
+      explicitBoostIndices,
     ),
   };
 }
@@ -557,7 +589,7 @@ export function buildWallMeshes(
         // Both walls show their front to the road
         return side < 0 ? [top, bottom] : [bottom, top];
       }),
-      (i) => samples[i].hasRoad,
+      (i) => samples[i].hasRoad && samples[i].hasWalls,
     ),
   );
 }

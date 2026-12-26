@@ -239,10 +239,12 @@ describe('SimulationWorld', () => {
       let repaired = false;
       for (let i = 0; i < 60 * 25; i += 1) {
         const prevBroken = countBrokenParts(car.damageMask);
-        const input = { ...autopilot(car), steer: autopilot(car).steer };
-        // Steer into a wall briefly once after 1s to trigger extra impact wear
         const finalInput =
-          i > 60 && i < 120 ? { throttle: 1, steer: 0.7, drift: false } : input;
+          maxBroken === 0
+            ? car.speed >= 14 && i % 75 < 24
+              ? { throttle: 1, steer: 0.65, drift: false }
+              : autopilot(car, 3.4)
+            : autopilot(car, 0);
         snap = world.step([finalInput]);
         [car] = snap.cars;
         const currBroken = countBrokenParts(car.damageMask);
@@ -253,6 +255,41 @@ describe('SimulationWorld', () => {
       expect(snap.pickups.some((p) => p.kind === 'item-box')).toBe(true);
       expect(snap.pickups.some((p) => p.kind !== 'item-box')).toBe(true);
       expect(repaired || maxBroken > 0).toBe(true);
+    } finally {
+      world.dispose();
+    }
+  });
+
+  it('collects at most one item box when straddling two boxes or already holding an item', async () => {
+    const brokeBuild = buildFromUpgrades(DEFAULT_UPGRADES);
+    const world = await SimulationWorld.create(track, ['solo'], 4, [
+      brokeBuild,
+    ]);
+    try {
+      let snap = skipCountdown(world);
+      let [car] = snap.cars;
+      for (let i = 0; i < 60 * 12 && car.heldItem === null; i += 1) {
+        snap = world.step([autopilot(car, -1.3)]);
+        [car] = snap.cars;
+      }
+      expect(car.heldItem).not.toBeNull();
+      const firstItem = car.heldItem;
+      const inactiveAfterFirst = snap.pickups.filter(
+        (p) => p.kind === 'item-box' && !p.active,
+      ).length;
+      expect(inactiveAfterFirst).toBe(1);
+
+      let maxInactive = inactiveAfterFirst;
+      for (let i = 0; i < 60 * 18; i += 1) {
+        snap = world.step([autopilot(car, 0)]);
+        [car] = snap.cars;
+        const inactive = snap.pickups.filter(
+          (p) => p.kind === 'item-box' && !p.active,
+        ).length;
+        maxInactive = Math.max(maxInactive, inactive);
+      }
+      expect(maxInactive).toBeLessThanOrEqual(1);
+      expect(car.heldItem).toBe(firstItem);
     } finally {
       world.dispose();
     }
@@ -280,9 +317,36 @@ describe('SimulationWorld', () => {
     });
   });
 
-  it('tracks HP and rescues a car when it hits 0 HP', async () => {
+  it('limits collision damage so a single hard wall hit does not wreck a Lv 0 car', async () => {
     const brokeBuild = buildFromUpgrades(DEFAULT_UPGRADES);
     const world = await SimulationWorld.create(track, ['broke'], 4, [
+      brokeBuild,
+    ]);
+    try {
+      let [car] = skipCountdown(world).cars;
+      for (let i = 0; i < 60; i += 1) {
+        [car] = world.step([FULL_THROTTLE]).cars;
+      }
+      const hpBefore = car.hp;
+      let maxImpact = 0;
+      for (let i = 0; i < 45; i += 1) {
+        [car] = world.step([{ throttle: 1, steer: 0.7, drift: false }]).cars;
+        maxImpact = Math.max(maxImpact, car.impact);
+      }
+      expect(maxImpact).toBeGreaterThan(brokeBuild.impactWearThreshold);
+      expect(car.hp).toBeLessThan(hpBefore);
+      expect(hpBefore - car.hp).toBeLessThanOrEqual(16);
+      expect(car.hp).toBeGreaterThan(brokeBuild.maxHp * 0.65);
+      expect(car.isHeld).toBe(false);
+    } finally {
+      world.dispose();
+    }
+  });
+
+  it('tracks HP and rescues a car when it hits 0 HP', async () => {
+    const brokeBuild = buildFromUpgrades(DEFAULT_UPGRADES);
+    const longTrack = createTrack({ ...LIVING_ROOM_TRACK, laps: 10 });
+    const world = await SimulationWorld.create(longTrack, ['broke'], 4, [
       brokeBuild,
     ]);
     try {
@@ -293,12 +357,12 @@ describe('SimulationWorld', () => {
       let minHp = car.hp;
       let rescuedAfterZero = false;
       let wasZeroHeld = false;
-      for (let i = 0; i < 60 * 45 && !rescuedAfterZero; i += 1) {
+      for (let i = 0; i < 60 * 60 && !rescuedAfterZero; i += 1) {
         const prevHeld = car.isHeld;
         const input =
-          i % 120 < 40
-            ? { throttle: 1, steer: 0.5, drift: false }
-            : autopilot(car);
+          car.speed >= 13 && i % 70 < 22
+            ? { throttle: 1, steer: 0.65, drift: false }
+            : autopilot(car, 3.4, longTrack);
         [car] = world.step([input]).cars;
         minHp = Math.min(minHp, car.hp);
         if (car.isHeld && car.hp === 0) wasZeroHeld = true;

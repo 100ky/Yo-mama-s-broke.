@@ -39,10 +39,10 @@ function ItemAndHealth({
   return (
     <div className="flex flex-wrap items-center gap-2">
       <div
-        className={`flex items-center gap-1.5 rounded-xl border px-2.5 py-1 backdrop-blur-sm ${
+        className={`flex items-center gap-1.5 rounded-xl border px-2.5 py-1 ${
           meta
-            ? 'border-amber-400/70 bg-slate-900/85 text-amber-200'
-            : 'border-dashed border-white/25 bg-slate-900/45 text-slate-400'
+            ? 'border-amber-400/70 bg-slate-900/90 text-amber-200'
+            : 'border-dashed border-white/25 bg-slate-900/70 text-slate-400'
         } ${compact ? 'text-xs' : 'text-sm'}`}
       >
         <span aria-hidden="true">{meta ? meta.icon : '❓'}</span>
@@ -52,7 +52,7 @@ function ItemAndHealth({
         </span>
       </div>
 
-      <div className="flex items-center gap-1.5 rounded-xl bg-slate-900/70 px-2.5 py-1 backdrop-blur-sm">
+      <div className="flex items-center gap-1.5 rounded-xl bg-slate-900/85 px-2.5 py-1">
         <span aria-hidden="true" className="text-xs leading-none">
           ❤️
         </span>
@@ -128,7 +128,8 @@ export function HudOverlay() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [togglePause, isKeysOpen]);
 
-  if (phase === 'menu' || phase === 'finished') return null;
+  if (phase === 'menu' || phase === 'building' || phase === 'finished')
+    return null;
 
   const isSplitHud = playerCount === 2 && countdown <= 3;
 
@@ -170,14 +171,14 @@ export function HudOverlay() {
                 <button
                   type="button"
                   onClick={toggleMuted}
-                  className="min-h-10 min-w-10 rounded-xl bg-slate-900/75 px-3 text-xs font-semibold text-slate-100 backdrop-blur-sm active:bg-slate-700"
+                  className="min-h-10 min-w-10 rounded-xl bg-slate-900/85 px-3 text-xs font-semibold text-slate-100 active:bg-slate-700"
                 >
                   {muted ? 'Zvuk OFF' : 'Zvuk ON'}
                 </button>
                 <button
                   type="button"
                   onClick={togglePause}
-                  className="min-h-10 min-w-10 rounded-xl bg-slate-900/75 px-3 text-xs font-semibold text-slate-100 backdrop-blur-sm active:bg-slate-700"
+                  className="min-h-10 min-w-10 rounded-xl bg-slate-900/85 px-3 text-xs font-semibold text-slate-100 active:bg-slate-700"
                 >
                   {phase === 'paused' ? 'Pokračovat' : 'Pauza'}
                 </button>
@@ -188,7 +189,7 @@ export function HudOverlay() {
               <p className="rounded-lg bg-slate-900/60 px-2.5 py-1 text-xs text-slate-200 pointer-coarse:hidden">
                 {formatBindingsHint(keyBindings[0])}
               </p>
-              <div className="rounded-xl bg-slate-900/75 px-3 py-1.5 text-right backdrop-blur-sm">
+              <div className="rounded-xl bg-slate-900/85 px-3 py-1.5 text-right">
                 <span className="text-2xl leading-none font-black text-white tabular-nums">
                   {speedKmh}
                 </span>
@@ -235,7 +236,7 @@ export function HudOverlay() {
               <p className="rounded-lg bg-slate-900/60 px-2.5 py-1 text-xs text-slate-200 pointer-coarse:hidden">
                 {formatBindingsHint(keyBindings[1])} · Esc pauza
               </p>
-              <div className="rounded-xl bg-slate-900/75 px-3 py-1.5 text-right backdrop-blur-sm">
+              <div className="rounded-xl bg-slate-900/85 px-3 py-1.5 text-right">
                 <span className="text-2xl leading-none font-black text-white tabular-nums">
                   {p2SpeedKmh}
                 </span>
@@ -280,14 +281,14 @@ export function HudOverlay() {
               <button
                 type="button"
                 onClick={toggleMuted}
-                className="min-h-11 min-w-11 rounded-xl bg-slate-900/75 px-3 text-xs font-semibold text-slate-100 backdrop-blur-sm active:bg-slate-700"
+                className="min-h-11 min-w-11 rounded-xl bg-slate-900/85 px-3 text-xs font-semibold text-slate-100 active:bg-slate-700"
               >
                 {muted ? 'Zvuk OFF' : 'Zvuk ON'}
               </button>
               <button
                 type="button"
                 onClick={togglePause}
-                className="min-h-11 min-w-11 rounded-xl bg-slate-900/75 px-3 text-xs font-semibold text-slate-100 backdrop-blur-sm active:bg-slate-700"
+                className="min-h-11 min-w-11 rounded-xl bg-slate-900/85 px-3 text-xs font-semibold text-slate-100 active:bg-slate-700"
               >
                 {phase === 'paused' ? 'Pokračovat' : 'Pauza'}
               </button>
@@ -299,7 +300,7 @@ export function HudOverlay() {
               {formatBindingsHint(keyBindings[0])} · Esc pauza
             </p>
 
-            <div className="rounded-2xl bg-slate-900/75 px-4 py-2 text-right backdrop-blur-sm">
+            <div className="rounded-2xl bg-slate-900/85 px-4 py-2 text-right">
               <span className="text-3xl leading-none font-black text-white tabular-nums">
                 {speedKmh}
               </span>

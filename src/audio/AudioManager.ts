@@ -33,6 +33,10 @@ export class AudioManager {
   private mixer = new RaceMixer(useGameStore.getState().racers);
   /** Howler ids of the loops that play. */
   private readonly loopIds = new Map<PlayedSound, number>();
+  private readonly lastLoopState = new Map<
+    PlayedSound,
+    { volume: number; rate: number; pan: number }
+  >();
   private readonly unsubscribe: () => void;
   private readonly handleVisibilityChange: () => void;
   private muted = false;
@@ -48,6 +52,8 @@ export class AudioManager {
     this.unsubscribe = useGameStore.subscribe((state, previous) => {
       if (state.racers !== previous.racers) {
         this.mixer = new RaceMixer(state.racers);
+        this.loopIds.clear();
+        this.lastLoopState.clear();
         this.unlock();
       }
       if (state.raceId !== previous.raceId)
@@ -60,6 +66,7 @@ export class AudioManager {
           howl.stop();
         }
         this.loopIds.clear();
+        this.lastLoopState.clear();
       }
       for (const cue of getCues(state, previous)) {
         this.play(cue);
@@ -110,11 +117,37 @@ export class AudioManager {
     for (const loop of mixer.loops) {
       const howl = this.howls.get(loop.sound);
       if (howl?.state() !== 'loaded') continue;
-      const id = this.loopIds.get(loop) ?? howl.play();
-      this.loopIds.set(loop, id);
-      howl.volume(loop.volume * SOUNDS[loop.sound].volume, id);
-      howl.rate(loop.rate, id);
-      howl.stereo(loop.pan, id);
+      const rawVolume = loop.volume * SOUNDS[loop.sound].volume;
+      const targetVolume = rawVolume < 0.001 ? 0 : rawVolume;
+      let id = this.loopIds.get(loop);
+      if (id === undefined) {
+        if (targetVolume <= 0.002) continue;
+        id = howl.play();
+        this.loopIds.set(loop, id);
+        const state = { volume: targetVolume, rate: loop.rate, pan: loop.pan };
+        this.lastLoopState.set(loop, state);
+        howl.volume(state.volume, id);
+        howl.rate(state.rate, id);
+        howl.stereo(state.pan, id);
+        continue;
+      }
+      const prev = this.lastLoopState.get(loop);
+      if (!prev) continue;
+      if (
+        Math.abs(targetVolume - prev.volume) >= 0.003 ||
+        (targetVolume === 0 && prev.volume !== 0)
+      ) {
+        prev.volume = targetVolume;
+        howl.volume(targetVolume, id);
+      }
+      if (Math.abs(loop.rate - prev.rate) >= 0.003) {
+        prev.rate = loop.rate;
+        howl.rate(loop.rate, id);
+      }
+      if (Math.abs(loop.pan - prev.pan) >= 0.003) {
+        prev.pan = loop.pan;
+        howl.stereo(loop.pan, id);
+      }
     }
     for (const hit of mixer.hits) {
       this.play(hit);

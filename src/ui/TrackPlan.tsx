@@ -25,6 +25,7 @@ interface Plan {
   pillars: string;
   /** From the lower part of the track to the upper one, which can cross it. */
   layers: readonly { road: string; edges: string; centreline: string }[];
+  openSides: string;
   flights: string;
   start: string;
 }
@@ -87,6 +88,14 @@ function drawPlan(definition: TrackDefinition): Plan {
     };
   });
 
+  const openSides = getRuns(
+    samples,
+    ({ hasRoad, hasWalls }) => hasRoad && !hasWalls,
+  )
+    .flatMap((run) => [getEdge(run, -1), getEdge(run, 1)])
+    .map(toPath)
+    .join('');
+
   const flights = getRuns(samples, ({ hasRoad }) => !hasRoad).map((run) => {
     const [fromX, fromY] = project(run[0]);
     const [toX, toY] = project(run[run.length - 1]);
@@ -124,6 +133,7 @@ function drawPlan(definition: TrackDefinition): Plan {
       .map((sample) => toPath([sample, { ...sample, y: 0 }]))
       .join(''),
     layers,
+    openSides,
     flights: flights.join(''),
     start: start.join(''),
   };
@@ -149,6 +159,15 @@ export function TrackPlan({ track }: { track: TrackDefinition }) {
           <path d={centreline} className="stroke-ink-pale" strokeWidth={0.8} />
         </g>
       ))}
+      {plan.openSides && (
+        <path
+          d={plan.openSides}
+          className="stroke-amber-400"
+          strokeWidth={2.4}
+          strokeDasharray="3 2"
+          fill="none"
+        />
+      )}
       <path
         d={plan.flights}
         className="stroke-crayon"

@@ -26,6 +26,43 @@ const SUN_OFFSET = new THREE.Vector3(72, 120, 30);
 const CLEAR_HAZE = new THREE.Fog(0xd2b98e, 60, 420);
 const MAX_DPR_TOUCH = 1.5;
 const MAX_DPR_DESKTOP = 2.0;
+const DPR_STEPS = [0.6, 0.72, 0.85, 1.0, 1.25, 1.5, 2.0] as const;
+const QUALITY_DOWNGRADE_MS = 1000;
+const QUALITY_UPGRADE_MS = 4000;
+const QUALITY_WARMUP_MS = 1500;
+const SOFTWARE_GPU_PATTERN = /swiftshader|llvmpipe|software|basic render|warp/i;
+
+/** Detects CPU-emulated WebGL rasterizers without keeping a second context alive. */
+function detectSoftwareWebGL(): boolean {
+  try {
+    const canvas = document.createElement('canvas');
+    const gl = canvas.getContext('webgl2');
+    if (!gl) return false;
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    const renderer = String(
+      ext
+        ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)
+        : gl.getParameter(gl.RENDERER),
+    );
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    return SOFTWARE_GPU_PATTERN.test(renderer);
+  } catch {
+    return false;
+  }
+}
+
+/** Forces shaders to recompile when shadow maps are toggled on/off. */
+function markMaterialNeedsUpdate(object: THREE.Object3D): void {
+  if (!(object instanceof THREE.Mesh)) return;
+  const { material } = object;
+  if (Array.isArray(material)) {
+    for (const item of material) {
+      item.needsUpdate = true;
+    }
+  } else {
+    material.needsUpdate = true;
+  }
+}
 
 /** Phones are wider than 768 px in landscape, so the pointer tells them apart. */
 function readMaxDpr(): number {
@@ -78,9 +115,19 @@ export class GameEngine {
   private reportedLaps = 0;
   private reportedSecondLaps = 0;
   private reportedFinishers = 0;
+  private checkpointLeaderId: string | null = null;
+  private readonly rescuedCarIds = new Set<string>();
+  private prevPhase = useGameStore.getState().phase;
   private frameTimeAvgMs = 16.67;
   private currentDpr = 1;
   private maxDpr = 1.5;
+  private readonly isSoftwareGpu: boolean;
+  /** 0 = shadows every frame, 1 = every 2nd frame (single view), 2 = off. */
+  private qualityTier: 0 | 1 | 2;
+  private shadowsEnabled: boolean;
+  private frameCount = 0;
+  private lastQualityChangeMs = 0;
+  private warmupUntilMs = 0;
   private initialized = false;
   private disposed = false;
 
@@ -97,15 +144,21 @@ export class GameEngine {
     this.audio = audio;
 
     this.maxDpr = readMaxDpr();
-    this.currentDpr = this.maxDpr;
+    this.isSoftwareGpu = detectSoftwareWebGL();
+    this.shadowsEnabled = !this.isSoftwareGpu;
+    this.qualityTier = this.isSoftwareGpu ? 2 : 0;
+    this.currentDpr = this.isSoftwareGpu
+      ? Math.min(this.maxDpr, 0.7)
+      : this.maxDpr;
 
     this.renderer = new THREE.WebGLRenderer({
-      antialias: true,
+      antialias: !this.isSoftwareGpu,
       powerPreference: 'high-performance',
     });
     this.renderer.setPixelRatio(this.currentDpr);
     this.renderer.setSize(host.clientWidth, host.clientHeight);
-    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.enabled = this.shadowsEnabled;
+    this.renderer.shadowMap.autoUpdate = false;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     host.appendChild(this.renderer.domElement);
@@ -123,7 +176,7 @@ export class GameEngine {
 
     this.sunLight = new THREE.DirectionalLight(0xffe3b5, 2.2);
     this.sunLight.position.copy(SUN_OFFSET);
-    this.sunLight.castShadow = true;
+    this.sunLight.castShadow = this.shadowsEnabled;
     this.sunLight.shadow.mapSize.set(SHADOW_MAP_SIZE, SHADOW_MAP_SIZE);
     this.sunLight.shadow.camera.near = 20;
     this.sunLight.shadow.camera.far = 200;
@@ -142,6 +195,8 @@ export class GameEngine {
       const maxDpr = readMaxDpr();
       // Full quality follows the window to a sharper monitor, a lowered DPR stays
       this.currentDpr =
+        this.qualityTier === 0 &&
+        !this.isSoftwareGpu &&
         this.currentDpr === this.maxDpr
           ? maxDpr
           : Math.min(this.currentDpr, maxDpr);
@@ -160,6 +215,7 @@ export class GameEngine {
         if (phase === 'racing') togglePause();
       } else if (this.initialized && !this.disposed) {
         this.lastFrameTimeMs = performance.now();
+        this.warmupUntilMs = this.lastFrameTimeMs + QUALITY_WARMUP_MS;
         this.startLoop();
       }
     };
@@ -178,6 +234,10 @@ export class GameEngine {
     this.haze.far = CLEAR_HAZE.far;
     this.chase.cut();
     this.secondChase.cut();
+    this.warmupUntilMs = performance.now() + QUALITY_WARMUP_MS;
+    if (this.shadowsEnabled) {
+      this.renderer.shadowMap.needsUpdate = true;
+    }
     return stage;
   }
 
@@ -192,6 +252,7 @@ export class GameEngine {
     this.initialized = true;
     this.lastFrameTimeMs = performance.now();
     this.lastTelemetryMs = this.lastFrameTimeMs;
+    this.warmupUntilMs = this.lastFrameTimeMs + QUALITY_WARMUP_MS;
     this.startLoop();
   }
 
@@ -237,15 +298,13 @@ export class GameEngine {
     const rawDtSec = Math.max(0, (nowMs - this.lastFrameTimeMs) / 1000);
     this.lastFrameTimeMs = nowMs;
 
-    // Track rolling frame time for adaptive DPR
+    // Track rolling frame time for hysteresis-gated adaptive quality
     const rawFrameMs = rawDtSec * 1000;
     if (rawFrameMs > 0 && rawFrameMs < 200) {
       this.frameTimeAvgMs = this.frameTimeAvgMs * 0.92 + rawFrameMs * 0.08;
-      if (this.frameTimeAvgMs > 20 && this.currentDpr > 1.0) {
-        this.currentDpr = Math.max(1.0, this.currentDpr - 0.05);
-        this.renderer.setPixelRatio(this.currentDpr);
-      }
+      this.adaptQuality(nowMs);
     }
+    this.frameCount += 1;
 
     const {
       phase,
@@ -292,6 +351,11 @@ export class GameEngine {
     const { stage } = this;
     if (!stage.isReady) return;
 
+    if (phase === 'building' && this.prevPhase !== 'building') {
+      this.chase.showTrack();
+    }
+    this.prevPhase = phase;
+
     if (raceId !== this.raceId) {
       this.raceId = raceId;
       stage.restart();
@@ -299,6 +363,8 @@ export class GameEngine {
       this.reportedLaps = 0;
       this.reportedSecondLaps = 0;
       this.reportedFinishers = 0;
+      this.checkpointLeaderId = null;
+      this.rescuedCarIds.clear();
       this.chase.cut();
       this.secondChase.cut();
     }
@@ -311,7 +377,9 @@ export class GameEngine {
           stage.session.getTick(),
           playerCount,
         );
-        this.audio.playTick(stage.session.step(inputs));
+        const stepSnapshot = stage.session.step(inputs);
+        this.trackRoundBonuses(stepSnapshot);
+        this.audio.playTick(stepSnapshot);
         this.accumulator -= FIXED_DT;
       }
     }
@@ -320,8 +388,9 @@ export class GameEngine {
     const height = Math.max(2, this.host.clientHeight);
     const snapshot = stage.session.getCurrentSnapshot();
     const { player, secondPlayer } = stage;
+    const isTourPhase = phase === 'menu' || phase === 'building';
     const isSplit =
-      phase !== 'menu' &&
+      !isTourPhase &&
       secondPlayer !== undefined &&
       snapshot.race.countdownTicks <= WINDING_TICKS;
 
@@ -337,12 +406,17 @@ export class GameEngine {
         clampedDt,
         snapshot.cars[stage.playerIndex].isBoosting,
       );
-      this.shadowFocus
-        .copy(player.forward)
-        .setY(0)
-        .multiplyScalar(SHADOW_LEAD)
-        .add(player.root.position);
-      this.aimSun(this.shadowFocus);
+      if (this.shadowsEnabled) {
+        this.shadowFocus
+          .copy(player.forward)
+          .setY(0)
+          .multiplyScalar(SHADOW_LEAD)
+          .add(player.root.position);
+        this.aimSun(this.shadowFocus);
+        this.renderer.shadowMap.needsUpdate = true;
+      } else {
+        this.renderer.shadowMap.needsUpdate = false;
+      }
       stage.adaptToCamera(
         clampedDt,
         this.chase.camera.position,
@@ -363,12 +437,17 @@ export class GameEngine {
         clampedDt,
         secondIdx !== undefined ? snapshot.cars[secondIdx].isBoosting : false,
       );
-      this.shadowFocus
-        .copy(secondPlayer.forward)
-        .setY(0)
-        .multiplyScalar(SHADOW_LEAD)
-        .add(secondPlayer.root.position);
-      this.aimSun(this.shadowFocus);
+      if (this.shadowsEnabled) {
+        this.shadowFocus
+          .copy(secondPlayer.forward)
+          .setY(0)
+          .multiplyScalar(SHADOW_LEAD)
+          .add(secondPlayer.root.position);
+        this.aimSun(this.shadowFocus);
+        this.renderer.shadowMap.needsUpdate = true;
+      } else {
+        this.renderer.shadowMap.needsUpdate = false;
+      }
       // Pass dt = 0 so room animations do not advance twice per frame
       stage.adaptToCamera(
         0,
@@ -383,9 +462,13 @@ export class GameEngine {
       this.renderer.setScissorTest(false);
       this.renderer.setViewport(0, 0, width, height);
       this.setCameraAspect(this.chase.camera, width / height);
-      if (phase === 'menu') {
+      if (isTourPhase) {
         this.chase.tour(stage.track, stage.portrait, clampedDt);
-        stage.present(this.chase.isAtChildren, clampedDt, lastPickedPlayer);
+        stage.present(
+          phase === 'menu' && this.chase.isAtChildren,
+          clampedDt,
+          lastPickedPlayer,
+        );
         this.chase.camera.getWorldDirection(this.shadowFocus);
         this.shadowFocus
           .multiplyScalar(SHADOW_LEAD)
@@ -408,7 +491,15 @@ export class GameEngine {
           .multiplyScalar(SHADOW_LEAD)
           .add(player.root.position);
       }
-      this.aimSun(this.shadowFocus);
+      const updateShadow =
+        this.shadowsEnabled &&
+        (this.qualityTier === 0 || this.frameCount % 2 === 0);
+      if (updateShadow) {
+        this.aimSun(this.shadowFocus);
+        this.renderer.shadowMap.needsUpdate = true;
+      } else {
+        this.renderer.shadowMap.needsUpdate = false;
+      }
       stage.adaptToCamera(
         clampedDt,
         this.chase.camera.position,
@@ -420,6 +511,95 @@ export class GameEngine {
 
     this.reportRace(nowMs, snapshot);
     this.stats?.update();
+  }
+
+  private adaptQuality(nowMs: number): void {
+    if (nowMs < this.warmupUntilMs) return;
+
+    if (
+      this.frameTimeAvgMs > 22 &&
+      nowMs - this.lastQualityChangeMs >= QUALITY_DOWNGRADE_MS
+    ) {
+      let changed = false;
+      if (this.currentDpr > 1.01) {
+        let next = 1.0;
+        for (const step of DPR_STEPS) {
+          if (step < this.currentDpr - 0.01) next = step;
+        }
+        changed = this.applyDpr(Math.max(1.0, next));
+      } else if (this.qualityTier === 0 && this.frameTimeAvgMs > 24) {
+        this.qualityTier = 1;
+        changed = true;
+      } else if (this.currentDpr > 0.73) {
+        let next = 0.72;
+        for (const step of DPR_STEPS) {
+          if (step < this.currentDpr - 0.01) next = step;
+        }
+        changed = this.applyDpr(Math.max(0.72, next));
+      } else if (this.qualityTier < 2 && this.frameTimeAvgMs > 30) {
+        this.qualityTier = 2;
+        this.setShadowsEnabled(false);
+        changed = true;
+      } else if (this.currentDpr > 0.61 && this.frameTimeAvgMs > 28) {
+        changed = this.applyDpr(0.6);
+      }
+      if (changed) this.lastQualityChangeMs = nowMs;
+      return;
+    }
+
+    if (
+      !this.isSoftwareGpu &&
+      this.frameTimeAvgMs < 13.5 &&
+      nowMs - this.lastQualityChangeMs >= QUALITY_UPGRADE_MS
+    ) {
+      let changed = false;
+      const baseMax = Math.min(1.0, this.maxDpr);
+      if (this.currentDpr < 0.71) {
+        changed = this.applyDpr(Math.min(0.72, this.maxDpr));
+      } else if (this.qualityTier === 2) {
+        this.qualityTier = 1;
+        this.setShadowsEnabled(true);
+        changed = true;
+      } else if (this.currentDpr < baseMax - 0.01) {
+        let next = baseMax;
+        for (const step of DPR_STEPS) {
+          if (step > this.currentDpr + 0.01) {
+            next = Math.min(baseMax, step);
+            break;
+          }
+        }
+        changed = this.applyDpr(next);
+      } else if (this.qualityTier === 1) {
+        this.qualityTier = 0;
+        changed = true;
+      } else if (this.currentDpr < this.maxDpr - 0.01) {
+        let next = this.maxDpr;
+        for (const step of DPR_STEPS) {
+          if (step > this.currentDpr + 0.01) {
+            next = Math.min(this.maxDpr, step);
+            break;
+          }
+        }
+        changed = this.applyDpr(next);
+      }
+      if (changed) this.lastQualityChangeMs = nowMs;
+    }
+  }
+
+  private applyDpr(next: number): boolean {
+    if (Math.abs(next - this.currentDpr) <= 0.005) return false;
+    this.currentDpr = next;
+    this.renderer.setPixelRatio(next);
+    return true;
+  }
+
+  private setShadowsEnabled(enabled: boolean): void {
+    if (this.shadowsEnabled === enabled) return;
+    this.shadowsEnabled = enabled;
+    this.sunLight.castShadow = enabled;
+    this.renderer.shadowMap.enabled = enabled;
+    this.renderer.shadowMap.needsUpdate = enabled;
+    this.scene.traverse(markMaterialNeedsUpdate);
   }
 
   private setCameraAspect(
@@ -453,6 +633,19 @@ export class GameEngine {
     this.sunLight.position.copy(target.position).add(SUN_OFFSET);
   }
 
+  private trackRoundBonuses(snapshot: WorldSnapshot): void {
+    if (snapshot.race.countdownTicks > 0) return;
+    const halfLap = this.stage.track.length * 0.5;
+    for (const car of snapshot.cars) {
+      if (car.isHeld) {
+        this.rescuedCarIds.add(car.id);
+      }
+      if (this.checkpointLeaderId === null && car.progress >= halfLap) {
+        this.checkpointLeaderId = car.id;
+      }
+    }
+  }
+
   /** Laps, results and the countdown go out at once, the rest at 10 Hz. */
   private reportRace(nowMs: number, snapshot: WorldSnapshot): void {
     const store = useGameStore.getState();
@@ -482,7 +675,10 @@ export class GameEngine {
       }
       if (finishers !== this.reportedFinishers) {
         this.reportedFinishers = finishers;
-        store.finishRace(getStandings(snapshot));
+        store.finishRace(getStandings(snapshot), {
+          checkpointLeaderId: this.checkpointLeaderId,
+          rescuedCarIds: [...this.rescuedCarIds],
+        });
       }
     }
 

@@ -47,7 +47,7 @@ export function TouchControls({ inputManager }: TouchControlsProps) {
   });
 
   const baseButton =
-    'flex h-14 w-14 select-none items-center justify-center rounded-2xl border border-white/20 bg-slate-900/65 text-sm font-bold text-white backdrop-blur-xs active:bg-sky-500/80';
+    'flex h-14 w-14 select-none items-center justify-center rounded-2xl border border-white/20 bg-slate-900/80 text-sm font-bold text-white active:bg-sky-500/80';
 
   return (
     <div className="p-safe pointer-events-none absolute inset-x-0 bottom-0 hidden items-end justify-between pointer-coarse:flex">

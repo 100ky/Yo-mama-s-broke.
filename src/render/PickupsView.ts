@@ -109,10 +109,9 @@ export class PickupsView {
     this.boxes = this.createMesh('item_boxes', boxGeo, boxMat, MAX_BOXES);
 
     const screwGeo = createScrewGeometry();
-    const partMat = new THREE.MeshStandardMaterial({
+    const partMat = new THREE.MeshPhongMaterial({
       vertexColors: true,
-      roughness: 0.3,
-      metalness: 0.45,
+      shininess: 65,
     });
     this.ownedGeometries.push(screwGeo);
     this.ownedMaterials.push(partMat);
@@ -123,10 +122,9 @@ export class PickupsView {
     this.nuts = this.createMesh('nuts', nutGeo, partMat, MAX_PARTS);
 
     const marbleGeo = new THREE.SphereGeometry(0.45, 12, 10);
-    const marbleMat = new THREE.MeshStandardMaterial({
+    const marbleMat = new THREE.MeshPhongMaterial({
       color: 0xffffff,
-      roughness: 0.15,
-      metalness: 0.25,
+      shininess: 90,
     });
     this.ownedGeometries.push(marbleGeo);
     this.ownedMaterials.push(marbleMat);
@@ -205,9 +203,9 @@ export class PickupsView {
     this.boxes.count = boxCount;
     this.screws.count = screwCount;
     this.nuts.count = nutCount;
-    this.boxes.instanceMatrix.needsUpdate = true;
-    this.screws.instanceMatrix.needsUpdate = true;
-    this.nuts.instanceMatrix.needsUpdate = true;
+    if (boxCount > 0) this.boxes.instanceMatrix.needsUpdate = true;
+    if (screwCount > 0) this.screws.instanceMatrix.needsUpdate = true;
+    if (nutCount > 0) this.nuts.instanceMatrix.needsUpdate = true;
 
     let marbleCount = 0;
     let legoCount = 0;
@@ -240,10 +238,13 @@ export class PickupsView {
 
     this.marbles.count = marbleCount;
     this.legos.count = legoCount;
-    this.marbles.instanceMatrix.needsUpdate = true;
-    if (this.marbles.instanceColor)
-      this.marbles.instanceColor.needsUpdate = true;
-    this.legos.instanceMatrix.needsUpdate = true;
+    if (marbleCount > 0) {
+      this.marbles.instanceMatrix.needsUpdate = true;
+      if (this.marbles.instanceColor) {
+        this.marbles.instanceColor.needsUpdate = true;
+      }
+    }
+    if (legoCount > 0) this.legos.instanceMatrix.needsUpdate = true;
   }
 
   dispose(): void {

@@ -359,6 +359,7 @@ export class TrackBuilder {
     const near = this.track.roadHalfWidth + WALL_GAP;
     const far = near + BLOCK_DEPTH;
     this.forEachSegment((from, to, i) => {
+      if (!from.hasWalls) return;
       for (const side of [-1, 1]) {
         const isWarning = from.curvature * side < -1 / WARNING_BEND_RADIUS;
         const warning = i % 2 === 0 ? RED : CREAM;

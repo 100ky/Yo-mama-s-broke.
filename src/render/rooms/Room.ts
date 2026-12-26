@@ -106,7 +106,7 @@ export abstract class Room {
       this.addGeometry('room_furniture', tile, material).castShadow = true;
     }
     for (const tile of alongWalls?.buildTiles(SCENERY_TILE * 2) ?? []) {
-      this.addGeometry('room_background', tile, material);
+      this.addGeometry('room_background', tile, material).receiveShadow = false;
     }
   }
 

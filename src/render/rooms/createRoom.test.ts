@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { describe, expect, it, vi } from 'vitest';
+import { buildMakeWayTrack } from '../../sim/makeWay';
 import { createTrack, offsetFromCentre } from '../../sim/track';
 import { TRACKS } from '../../sim/tracks';
 import { createRoom } from './createRoom';
@@ -14,7 +15,21 @@ vi.mock('../textures', async (importOriginal) => {
 /** Room for the tallest toy above the road [m]. */
 const CLEARANCE = 3;
 
-describe.each(TRACKS)('room around $name', (definition) => {
+const MAKE_WAY_FULL = buildMakeWayTrack(
+  [
+    'turbo-straight',
+    'chicane',
+    'jump-ramp',
+    'open-bridge',
+    'camel-hills',
+    'hairpin',
+    'sky-bend',
+    'turbo-straight',
+  ],
+  8,
+);
+
+describe.each([...TRACKS, MAKE_WAY_FULL])('room around $name', (definition) => {
   it('keeps the furniture off the road', () => {
     const track = createTrack(definition);
     const { samples, spacing, roadHalfWidth } = track;

@@ -12,6 +12,7 @@ import {
 import type { CarVisualRig } from './CarVisualRig';
 import { Children, type View } from './children/Children';
 import { DebrisSystem } from './DebrisSystem';
+import { OverheadBadges } from './OverheadBadges';
 import { PickupsView } from './PickupsView';
 import { createRoom } from './rooms/createRoom';
 import type { Room } from './rooms/Room';
@@ -37,6 +38,7 @@ export class Stage {
   private readonly trackBuilder: TrackBuilder;
   private readonly pickupsView: PickupsView;
   private readonly debris: DebrisSystem;
+  private readonly overheadBadges: OverheadBadges;
   private readonly children: Children;
   private isDisposed = false;
 
@@ -59,6 +61,7 @@ export class Stage {
     this.trackBuilder = new TrackBuilder(this.track);
     this.pickupsView = new PickupsView();
     this.debris = new DebrisSystem();
+    this.overheadBadges = new OverheadBadges(racers.length, this.playerIndices);
     for (const { toy } of racers) {
       this.toys.set(toy, createToyRig(toy));
     }
@@ -74,6 +77,7 @@ export class Stage {
       this.trackBuilder.root,
       this.pickupsView.root,
       this.debris.root,
+      this.overheadBadges.root,
       this.children.root,
     );
     for (const { root } of this.rigs) {
@@ -116,6 +120,7 @@ export class Stage {
   restart(): void {
     this.session.restart();
     this.debris.reset();
+    this.overheadBadges.reset();
     this.children.reset();
     this.children.root.visible = true;
     for (const rig of this.rigs) {
@@ -132,6 +137,7 @@ export class Stage {
     const { cars } = this.session.getCurrentSnapshot();
     const slot = this.playerIndices[shownPlayer - 1] ?? this.playerIndex;
     this.pickupsView.root.visible = !isPortrait;
+    this.overheadBadges.root.visible = false;
     if (!isPortrait) {
       this.pickupsView.sync(this.session.getCurrentSnapshot(), dt);
     }
@@ -153,10 +159,12 @@ export class Stage {
         prev.cars[i],
         curr.cars[i],
         alpha,
+        dt,
         this.debris,
       );
     }
     this.debris.update(dt);
+    this.overheadBadges.sync(curr, this.rigs, dt);
     this.children.update(curr, dt);
     this.room.followCars(curr.cars);
   }
@@ -173,6 +181,7 @@ export class Stage {
     for (const rig of this.rigs) {
       rig.fadeNear(camera);
     }
+    this.overheadBadges.adaptToCamera(camera);
   }
 
   dispose(): void {
@@ -181,6 +190,7 @@ export class Stage {
     for (const rig of this.rigs) {
       rig.dispose();
     }
+    this.overheadBadges.dispose();
     this.debris.dispose();
     this.pickupsView.dispose();
     this.children.dispose();

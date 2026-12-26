@@ -9,6 +9,7 @@ import { MainMenu } from './ui/MainMenu';
 import { OrientationGuard } from './ui/OrientationGuard';
 import { RaceResults } from './ui/RaceResults';
 import { TouchControls } from './ui/TouchControls';
+import { TrackDraftOverlay } from './ui/TrackDraftOverlay';
 
 export function App() {
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
@@ -62,6 +63,7 @@ export function App() {
       <div ref={canvasHostRef} className="h-full w-full" />
 
       <MainMenu onStart={handleStart} />
+      {phase === 'building' && <TrackDraftOverlay />}
       <HudOverlay />
       {phase === 'finished' && <RaceResults />}
       {inputManager && <TouchControls inputManager={inputManager} />}

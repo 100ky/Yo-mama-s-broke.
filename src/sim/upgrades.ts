@@ -50,8 +50,8 @@ export const STANDARD_BUILD: CarBuild = {
 };
 
 const WEAR_PER_SECOND = [1 / 7.5, 1 / 14, 1 / 26, 1 / 48, 0] as const;
-const IMPACT_WEAR_THRESHOLD = [4.5, 6.0, 7.8, 9.8, 12] as const;
-const IMPACT_WEAR_SCALE = [0.16, 0.12, 0.085, 0.055, 0.035] as const;
+const IMPACT_WEAR_THRESHOLD = [6.5, 8.0, 9.5, 11.5, 13.5] as const;
+const IMPACT_WEAR_SCALE = [0.065, 0.05, 0.038, 0.026, 0.016] as const;
 const PART_SPEED_PENALTY = [1.45, 1.2, 1.0, 0.85, 0.7] as const;
 const MAX_HP = [60, 75, 90, 105, 120] as const;
 const MAX_SPEED = [25.6, 27.0, 28.2, 29.4, 30.6] as const;

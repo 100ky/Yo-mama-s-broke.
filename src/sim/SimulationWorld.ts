@@ -90,6 +90,10 @@ const SPRING_BOOST_TICKS = 90;
 const WRENCH_BOOST_TICKS = 60;
 const WRENCH_SHIELD_TICKS = 120;
 const STUN_TICKS = 55;
+const IMPACT_COOLDOWN_TICKS = 36;
+const MAX_IMPACT_WEAR = 0.45;
+const MAX_IMPACT_HP = 11;
+const IMPACT_HP_MULTIPLIER = 12;
 const DRIFT_TURN_BONUS = 1.45;
 const NORMAL_GRIP = 10.5;
 const DRIFT_GRIP = 2.8;
@@ -176,6 +180,7 @@ interface CarEntity {
   boostTicks: number;
   shieldTicks: number;
   stunTicks: number;
+  impactCooldownTicks: number;
   prevUseItem: boolean;
   laps: LapTracker;
 }
@@ -462,6 +467,7 @@ export class SimulationWorld {
       boostTicks: 0,
       shieldTicks: 0,
       stunTicks: 0,
+      impactCooldownTicks: 0,
       prevUseItem: false,
       laps: new LapTracker(this.track, spot.x, spot.z),
     };
@@ -596,6 +602,7 @@ export class SimulationWorld {
       car.hp = car.build.maxHp;
       car.damageMask = 0;
       car.wear = 0;
+      car.impactCooldownTicks = 0;
     }
     car.isGrounded = true;
     car.normal = UP;
@@ -705,13 +712,24 @@ export class SimulationWorld {
     const speed = Math.hypot(vel.x, vel.z);
     if (car.build.wearPerSecond > 0 && speed > 5) {
       car.wear += car.build.wearPerSecond * FIXED_DT;
-      car.hp = Math.max(0, car.hp - car.build.wearPerSecond * 14 * FIXED_DT);
+      car.hp = Math.max(0, car.hp - car.build.wearPerSecond * 8 * FIXED_DT);
     }
-    if (car.impact > car.build.impactWearThreshold && car.shieldTicks === 0) {
+    if (
+      car.impact > car.build.impactWearThreshold &&
+      car.shieldTicks === 0 &&
+      car.impactCooldownTicks === 0
+    ) {
       const over = car.impact - car.build.impactWearThreshold;
-      car.wear += over * car.build.impactWearScale;
-      this.damageCar(car, over * car.build.impactWearScale * 20);
-      if (car.carry) return;
+      const impactHp = Math.min(
+        MAX_IMPACT_HP,
+        over * car.build.impactWearScale * IMPACT_HP_MULTIPLIER,
+      );
+      if (impactHp >= 1) {
+        car.wear += Math.min(MAX_IMPACT_WEAR, over * car.build.impactWearScale);
+        car.impactCooldownTicks = IMPACT_COOLDOWN_TICKS;
+        this.damageCar(car, impactHp);
+        if (car.carry) return;
+      }
     }
     if (car.wear >= 1) {
       this.detachRandomPart(car);
@@ -745,7 +763,7 @@ export class SimulationWorld {
         const posB = b.body.translation();
         if (Math.hypot(posA.x - posB.x, posA.z - posB.z) < 2.6) {
           b.stunTicks = 35;
-          this.damageCar(b, 18, 1);
+          this.damageCar(b, 12, 1);
         }
       }
     }
@@ -772,6 +790,8 @@ export class SimulationWorld {
         continue;
       }
 
+      if (pickup.kind === 'item-box') continue;
+
       for (const car of this.cars) {
         if (car.carry) continue;
         const pos = car.body.translation();
@@ -783,19 +803,37 @@ export class SimulationWorld {
           dy <= PICKUP_HEIGHT
         ) {
           pickup.active = false;
-          if (pickup.kind === 'item-box') {
-            pickup.respawnTicks = ITEM_BOX_RESPAWN_TICKS;
-            if (car.heldItem === null) {
-              car.heldItem = this.rollItem(car);
-            }
-          } else {
-            pickup.respawnTicks = PART_RESPAWN_TICKS;
-            car.hp = Math.min(car.build.maxHp, car.hp + 25);
-            this.repairRandomPart(car);
-            car.boostTicks = Math.max(car.boostTicks, MINI_BOOST_TICKS);
-          }
+          pickup.respawnTicks = PART_RESPAWN_TICKS;
+          car.hp = Math.min(car.build.maxHp, car.hp + 25);
+          this.repairRandomPart(car);
+          car.boostTicks = Math.max(car.boostTicks, MINI_BOOST_TICKS);
           break;
         }
+      }
+    }
+
+    for (const car of this.cars) {
+      if (car.carry || car.heldItem !== null) continue;
+      const pos = car.body.translation();
+      let bestBox: PickupEntity | null = null;
+      let bestDistSq = PICKUP_RADIUS * PICKUP_RADIUS;
+
+      for (const pickup of this.pickups) {
+        if (!pickup.active || pickup.kind !== 'item-box') continue;
+        const dx = pos.x - pickup.position.x;
+        const dz = pos.z - pickup.position.z;
+        const dy = Math.abs(pos.y - CAR_RADIUS - (pickup.position.y - 0.9));
+        const distSq = dx * dx + dz * dz;
+        if (distSq <= bestDistSq && dy <= PICKUP_HEIGHT) {
+          bestDistSq = distSq;
+          bestBox = pickup;
+        }
+      }
+
+      if (bestBox) {
+        bestBox.active = false;
+        bestBox.respawnTicks = ITEM_BOX_RESPAWN_TICKS;
+        car.heldItem = this.rollItem(car);
       }
     }
   }
@@ -911,7 +949,7 @@ export class SimulationWorld {
               { x: vel.x * 0.45, y: vel.y, z: vel.z * 0.45 },
               true,
             );
-            this.damageCar(car, 24, car.build.wearPerSecond >= 0.1 ? 2 : 1);
+            this.damageCar(car, 16, 1);
           }
           break;
         }
@@ -942,6 +980,7 @@ export class SimulationWorld {
     car.prevUseItem = usePressed;
 
     if (car.shieldTicks > 0) car.shieldTicks -= 1;
+    if (car.impactCooldownTicks > 0) car.impactCooldownTicks -= 1;
 
     if (useTriggered && isRaceRunning && car.heldItem && car.stunTicks === 0) {
       const ownerIndex = this.cars.indexOf(car);

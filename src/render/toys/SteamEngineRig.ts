@@ -234,14 +234,14 @@ export class SteamEngineRig extends CarVisualRig {
     this.registerDetachable(cowcatcherMesh);
   }
 
-  protected animate(driven: number, car: CarSnapshot): void {
+  protected animate(driven: number, car: CarSnapshot, dt: number): void {
     const turn = driven * CRANK_TURN;
     const crankY = Math.cos(turn) * CRANK_RADIUS;
     this.rods.position.y = WHEEL_RADIUS + crankY;
     this.rods.position.z = -Math.sin(turn) * CRANK_RADIUS;
     this.engine.position.y = Math.abs(crankY) * 0.25;
 
-    this.smokePhase += 0.018 + Math.min(0.06, car.speed * 0.0022);
+    this.smokePhase += dt * 60 * (0.018 + Math.min(0.06, car.speed * 0.0022));
     const hasChimney = this.chimneyMesh.visible;
     const baseY = hasChimney ? 2.02 : 1.56;
     const driftBack = 0.25 + Math.min(2.6, car.speed * 0.1);

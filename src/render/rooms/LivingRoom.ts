@@ -102,13 +102,15 @@ export class LivingRoom extends Room {
 
     const furniture = new SceneryBatch();
     this.addTable(furniture);
-    this.addSofa(furniture);
-    this.addTelevision(furniture);
-    this.addWallUnit(furniture);
-    this.addRadiator(furniture);
-    this.addKitchen(furniture);
     addToys(furniture);
-    this.addFurniture(furniture);
+
+    const background = new SceneryBatch();
+    this.addSofa(background);
+    this.addTelevision(background);
+    this.addWallUnit(background);
+    this.addRadiator(background);
+    this.addKitchen(background);
+    this.addFurniture(furniture, background);
   }
 
   private pick(colors: readonly THREE.Color[]): THREE.Color {

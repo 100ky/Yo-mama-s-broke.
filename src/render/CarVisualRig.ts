@@ -76,7 +76,11 @@ export abstract class CarVisualRig {
   }
 
   /** Moves the parts; `driven` is the distance from the start line [m]. */
-  protected abstract animate(driven: number, car: CarSnapshot): void;
+  protected abstract animate(
+    driven: number,
+    car: CarSnapshot,
+    dt: number,
+  ): void;
 
   protected buildGeometry(
     fill: (batch: SceneryBatch) => void,
@@ -121,6 +125,7 @@ export abstract class CarVisualRig {
     prev: CarSnapshot,
     curr: CarSnapshot,
     alpha: number,
+    dt: number,
     debris?: DebrisSystem,
   ): void {
     const x = prev.position.x + (curr.position.x - prev.position.x) * alpha;
@@ -132,13 +137,14 @@ export abstract class CarVisualRig {
     this.up.copy(prev.up).lerp(this.nextUp.copy(curr.up), alpha).normalize();
     this.turnRoot();
 
-    this.rattleTime += 0.016;
+    this.rattleTime += dt;
     const rattle =
       curr.damageMask !== 0 && curr.speed > 3
         ? Math.sin(this.rattleTime * 34) * 0.055
         : 0;
     const targetRoll = curr.steer * (curr.isDrifting ? 0.14 : 0.08) + rattle;
-    this.bodyTilt.rotation.z += (targetRoll - this.bodyTilt.rotation.z) * 0.2;
+    this.bodyTilt.rotation.z +=
+      (targetRoll - this.bodyTilt.rotation.z) * (1 - Math.exp(-12 * dt));
 
     if (curr.damageMask !== this.lastDamageMask) {
       this.debrisVelocity.x = -Math.sin(this.yaw) * curr.speed;
@@ -158,7 +164,7 @@ export abstract class CarVisualRig {
     }
 
     const driven = prev.progress + (curr.progress - prev.progress) * alpha;
-    this.run(driven, curr);
+    this.run(driven, curr, dt);
   }
 
   /** Stands level somewhere off the road and runs on the spot, for the menu. */
@@ -167,6 +173,7 @@ export abstract class CarVisualRig {
     yaw: number,
     driven: number,
     car: CarSnapshot,
+    dt = 1 / 60,
   ): void {
     this.resetDamage();
     this.root.position.copy(position);
@@ -174,7 +181,7 @@ export abstract class CarVisualRig {
     this.up.set(0, 1, 0);
     this.turnRoot();
     this.bodyTilt.rotation.z = 0;
-    this.run(driven, car);
+    this.run(driven, car, dt);
   }
 
   private turnRoot(): void {
@@ -188,11 +195,11 @@ export abstract class CarVisualRig {
     this.root.quaternion.setFromRotationMatrix(this.basis);
   }
 
-  private run(driven: number, car: CarSnapshot): void {
+  private run(driven: number, car: CarSnapshot, dt: number): void {
     if (this.key) {
       this.key.rotation.z = this.windUp - driven * KEY_TURN;
     }
-    this.animate(driven, car);
+    this.animate(driven, car, dt);
   }
 
   /** Becomes a ghost right in front of the camera, so that it hides nothing. */

@@ -317,6 +317,7 @@ export class Children {
         SHOW_TURN * Math.sin(this.showTime * 0.7),
       this.showTime * SHOW_SPEED,
       car,
+      dt,
     );
 
     fingers.copy(showFront).addScaledVector(showRight, 0.25).normalize();

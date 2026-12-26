@@ -7,6 +7,9 @@ interface LapPanelProps {
 }
 
 export function LapPanel({ player = 1, compact = false }: LapPanelProps) {
+  const gameMode = useGameStore((s) => s.gameMode);
+  const makeWay = useGameStore((s) => s.makeWay);
+  const racers = useGameStore((s) => s.racers);
   const totalLaps = useGameStore((s) => s.track.laps);
   const lap = useGameStore((s) =>
     Math.min(
@@ -19,10 +22,16 @@ export function LapPanel({ player = 1, compact = false }: LapPanelProps) {
   );
   const bestLapMs = useGameStore(getBestLapMs);
   const place = useGameStore((s) => (player === 2 ? s.p2Place : s.place));
+  const playerId =
+    player === 2
+      ? racers.find((r) => r.id === 'player-2')?.id
+      : racers.find((r) => r.id === 'player')?.id;
+  const makeWayScore =
+    makeWay && playerId ? (makeWay.scores[playerId] ?? 0) : 0;
 
   return (
     <div
-      className={`flex items-center rounded-xl bg-slate-900/75 backdrop-blur-sm ${
+      className={`flex items-center rounded-xl bg-slate-900/85 ${
         compact ? 'gap-3 px-3 py-1.5' : 'gap-4 px-4 py-2'
       }`}
     >
@@ -39,7 +48,9 @@ export function LapPanel({ player = 1, compact = false }: LapPanelProps) {
       </p>
       <div>
         <p className="text-xs font-semibold text-slate-200">
-          Kolo {lap}/{totalLaps}
+          {gameMode === 'make-way' && makeWay
+            ? `Kolo ${makeWay.round} · ${makeWayScore}/${makeWay.targetScore} b.`
+            : `Kolo ${lap}/${totalLaps}`}
         </p>
         <p
           className={`leading-tight font-black text-white tabular-nums ${
@@ -48,7 +59,7 @@ export function LapPanel({ player = 1, compact = false }: LapPanelProps) {
         >
           {lapTime}
         </p>
-        {!compact && bestLapMs !== null && (
+        {!compact && gameMode === 'classic' && bestLapMs !== null && (
           <p className="text-xs text-slate-300 tabular-nums">
             Rekord {formatTime(bestLapMs)}
           </p>
