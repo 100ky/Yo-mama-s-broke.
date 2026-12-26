@@ -1,5 +1,5 @@
 import type { BotSkill } from './BotController';
-import { PLAYER_CAR_ID } from './types';
+import { PLAYER_CAR_ID, SECOND_PLAYER_CAR_ID } from './types';
 
 export type ToyKind = 'tin-car' | 'duck' | 'engine' | 'robot';
 
@@ -24,38 +24,60 @@ export interface RacerDefinition {
  */
 export const TOYS: readonly ToyDefinition[] = [
   { kind: 'tin-car', name: 'Autíčko', note: 'Plechové, na klíček' },
-  { kind: 'duck', name: 'Kačenka', note: 'Dřevěná a kváká' },
-  { kind: 'engine', name: 'Mašinka', note: 'Funí a houká' },
-  { kind: 'robot', name: 'Robot', note: 'Pochoduje a pípá' },
+  { kind: 'duck', name: 'Kačenka', note: 'Dřevěná, na klíček' },
+  { kind: 'engine', name: 'Mašinka', note: 'Funí, kouří a houká' },
+  { kind: 'robot', name: 'Robot', note: 'Na přepínač, pípá' },
 ];
 
 /** From the front of the grid to the back. */
 const BOTS: readonly BotSkill[] = [
-  { pace: 21.6, lane: -2 },
-  { pace: 23, lane: 2 },
-  { pace: 24.4, lane: 0 },
+  { pace: 25.4, lane: -2, aggression: 0.75, clumsiness: 0.55 },
+  { pace: 26.6, lane: 2, aggression: 0.6, clumsiness: 0.75 },
+  { pace: 27.6, lane: 0, aggression: 0.9, clumsiness: 0.45 },
 ];
 
 /**
- * Everybody in grid order. Bots drive the toys that the player did not pick; the
- * player starts last and has something to overtake. Neither ids nor skills depend
- * on the toys, so the pick can change without a new session.
+ * Everybody in grid order. Bots drive the toys that the players did not pick;
+ * human players start at the back. Neither ids nor skills depend on the toys,
+ * so picks can change without a new session.
  */
-export function lineUpRacers(playerToy: ToyKind): readonly RacerDefinition[] {
-  const isPicked = ({ kind }: ToyDefinition) => kind === playerToy;
-  const toBot = ({ kind, name }: ToyDefinition, i: number) => ({
-    id: `bot-${i + 1}`,
-    name,
-    toy: kind,
-    bot: BOTS[i],
-  });
-  const toPlayer = ({ kind, name }: ToyDefinition) => ({
-    id: PLAYER_CAR_ID,
-    name,
-    toy: kind,
-  });
+export function lineUpRacers(
+  playerToy: ToyKind,
+  secondPlayerToy?: ToyKind,
+): readonly RacerDefinition[] {
+  const firstToy = TOYS.find(({ kind }) => kind === playerToy) ?? TOYS[0];
+  if (secondPlayerToy === undefined) {
+    return [
+      ...TOYS.filter(({ kind }) => kind !== firstToy.kind).map(
+        ({ kind, name }, i) => ({
+          id: `bot-${i + 1}`,
+          name,
+          toy: kind,
+          bot: BOTS[i],
+        }),
+      ),
+      { id: PLAYER_CAR_ID, name: firstToy.name, toy: firstToy.kind },
+    ];
+  }
+
+  const secondToy =
+    (secondPlayerToy !== firstToy.kind
+      ? TOYS.find(({ kind }) => kind === secondPlayerToy)
+      : undefined) ??
+    TOYS.find(({ kind }) => kind !== firstToy.kind) ??
+    TOYS[1];
+  const botToys = TOYS.filter(
+    ({ kind }) => kind !== firstToy.kind && kind !== secondToy.kind,
+  );
+  const botSkills = BOTS.slice(BOTS.length - botToys.length);
   return [
-    ...TOYS.filter((toy) => !isPicked(toy)).map(toBot),
-    ...TOYS.filter(isPicked).map(toPlayer),
+    ...botToys.map(({ kind, name }, i) => ({
+      id: `bot-${i + 1}`,
+      name,
+      toy: kind,
+      bot: botSkills[i],
+    })),
+    { id: PLAYER_CAR_ID, name: firstToy.name, toy: firstToy.kind },
+    { id: SECOND_PLAYER_CAR_ID, name: secondToy.name, toy: secondToy.kind },
   ];
 }

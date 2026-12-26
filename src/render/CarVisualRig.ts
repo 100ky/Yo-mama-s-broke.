@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import type { CarSnapshot } from '../sim/types';
+import type { CarSnapshot, Vec3 } from '../sim/types';
+import type { DebrisSystem } from './DebrisSystem';
 import { SceneryBatch } from './SceneryBatch';
 import { disposeTexture } from './textures';
 import { addWindUpKey } from './toys/shapes';
@@ -23,8 +24,12 @@ const GHOST_OPACITY = 0.2;
  * cleanly for future debris detachment.
  */
 export abstract class CarVisualRig {
-  /** Sticks out backwards and turns around its Z axis. */
-  abstract readonly key: THREE.Object3D;
+  /** Wind-up key (only on toys with a spring key), or null. */
+  abstract readonly key: THREE.Object3D | null;
+  /** Where a child's hand reaches during the 3-2-1 start countdown. */
+  abstract readonly starter: THREE.Object3D;
+  /** How the toy gets started on the grid. */
+  abstract readonly starterKind: 'key' | 'switch' | 'steam';
   /** Where a hand that carries the toy has its palm [m above the ground]. */
   abstract readonly gripHeight: number;
   readonly root = new THREE.Group();
@@ -36,6 +41,10 @@ export abstract class CarVisualRig {
   windUp = 0;
   /** Leans in bends; wheels belong directly to the root. */
   protected readonly bodyTilt = new THREE.Group();
+  private readonly detachableParts: THREE.Mesh[] = [];
+  private lastDamageMask = 0;
+  private rattleTime = 0;
+  private readonly debrisVelocity: Vec3 = { x: 0, y: 0, z: 0 };
   private readonly material: THREE.MeshStandardMaterial;
   private readonly ownedGeometries: THREE.BufferGeometry[] = [];
   private readonly nextUp = new THREE.Vector3();
@@ -51,6 +60,19 @@ export abstract class CarVisualRig {
     this.root.name = 'car_root';
     this.bodyTilt.name = 'car_body_tilt';
     this.root.add(this.bodyTilt);
+  }
+
+  /** Registers a mesh as detachable (bits 0..3 of CarSnapshot.damageMask). */
+  protected registerDetachable(mesh: THREE.Mesh): void {
+    this.detachableParts.push(mesh);
+  }
+
+  /** Restores all detached parts (used when restarting or showing in menu). */
+  resetDamage(): void {
+    this.lastDamageMask = 0;
+    for (const part of this.detachableParts) {
+      part.visible = true;
+    }
   }
 
   /** Moves the parts; `driven` is the distance from the start line [m]. */
@@ -90,12 +112,17 @@ export abstract class CarVisualRig {
     x: number,
     y: number,
     z: number,
-  ): THREE.Object3D {
+  ): THREE.Mesh {
     const geometry = this.buildGeometry(addWindUpKey);
     return this.addPart('key', geometry, parent, x, y, z, false);
   }
 
-  syncFromSnapshot(prev: CarSnapshot, curr: CarSnapshot, alpha: number): void {
+  syncFromSnapshot(
+    prev: CarSnapshot,
+    curr: CarSnapshot,
+    alpha: number,
+    debris?: DebrisSystem,
+  ): void {
     const x = prev.position.x + (curr.position.x - prev.position.x) * alpha;
     const y = prev.position.y + (curr.position.y - prev.position.y) * alpha;
     const z = prev.position.z + (curr.position.z - prev.position.z) * alpha;
@@ -105,8 +132,30 @@ export abstract class CarVisualRig {
     this.up.copy(prev.up).lerp(this.nextUp.copy(curr.up), alpha).normalize();
     this.turnRoot();
 
-    const targetRoll = curr.steer * (curr.isDrifting ? 0.14 : 0.08);
+    this.rattleTime += 0.016;
+    const rattle =
+      curr.damageMask !== 0 && curr.speed > 3
+        ? Math.sin(this.rattleTime * 34) * 0.055
+        : 0;
+    const targetRoll = curr.steer * (curr.isDrifting ? 0.14 : 0.08) + rattle;
     this.bodyTilt.rotation.z += (targetRoll - this.bodyTilt.rotation.z) * 0.2;
+
+    if (curr.damageMask !== this.lastDamageMask) {
+      this.debrisVelocity.x = -Math.sin(this.yaw) * curr.speed;
+      this.debrisVelocity.y = 0;
+      this.debrisVelocity.z = -Math.cos(this.yaw) * curr.speed;
+      for (let bit = 0; bit < this.detachableParts.length; bit += 1) {
+        const flag = 1 << bit;
+        const isMissing = (curr.damageMask & flag) !== 0;
+        const wasMissing = (this.lastDamageMask & flag) !== 0;
+        const part = this.detachableParts[bit];
+        if (isMissing && !wasMissing && debris) {
+          debris.spawn(part, this.debrisVelocity, curr.position.y);
+        }
+        part.visible = !isMissing;
+      }
+      this.lastDamageMask = curr.damageMask;
+    }
 
     const driven = prev.progress + (curr.progress - prev.progress) * alpha;
     this.run(driven, curr);
@@ -119,6 +168,7 @@ export abstract class CarVisualRig {
     driven: number,
     car: CarSnapshot,
   ): void {
+    this.resetDamage();
     this.root.position.copy(position);
     this.yaw = yaw;
     this.up.set(0, 1, 0);
@@ -139,7 +189,9 @@ export abstract class CarVisualRig {
   }
 
   private run(driven: number, car: CarSnapshot): void {
-    this.key.rotation.z = this.windUp - driven * KEY_TURN;
+    if (this.key) {
+      this.key.rotation.z = this.windUp - driven * KEY_TURN;
+    }
     this.animate(driven, car);
   }
 

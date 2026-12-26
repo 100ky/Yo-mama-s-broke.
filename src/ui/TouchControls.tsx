@@ -9,6 +9,7 @@ interface TouchControlsProps {
 
 export function TouchControls({ inputManager }: TouchControlsProps) {
   const phase = useGameStore((s) => s.phase);
+  const hasItem = useGameStore((s) => s.heldItem !== null);
   const activePointers = useRef<Map<number, TouchAction>>(new Map());
 
   // Buttons that disappear under a finger never get their pointerup, so let go
@@ -60,6 +61,17 @@ export function TouchControls({ inputManager }: TouchControlsProps) {
       </div>
 
       <div className="pointer-events-auto flex gap-3">
+        <button
+          type="button"
+          className={`${baseButton} text-[11px] ${
+            hasItem
+              ? 'border-amber-300 bg-amber-500/80 text-slate-950'
+              : 'border-white/15 opacity-55'
+          }`}
+          {...bindAction('item')}
+        >
+          ZBRAŇ
+        </button>
         <button
           type="button"
           className={`${baseButton} border-amber-400/40 text-xs`}

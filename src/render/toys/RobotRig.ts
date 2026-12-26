@@ -20,9 +20,12 @@ const WALK = 0.9;
  * low enough for the chase camera to see the player's car over it.
  */
 export class RobotRig extends CarVisualRig {
-  readonly key: THREE.Object3D;
+  readonly key = null;
+  readonly starter: THREE.Object3D;
+  readonly starterKind = 'switch' as const;
   readonly gripHeight = 2.05;
   private readonly torso: THREE.Mesh;
+  private readonly switchLever: THREE.Mesh;
   private readonly leftArm: THREE.Mesh;
   private readonly rightArm: THREE.Mesh;
   private readonly leftLeg: THREE.Mesh;
@@ -73,11 +76,6 @@ export class RobotRig extends CarVisualRig {
       for (const y of [0.88, 0.93, 0.98]) {
         batch.addBox([-0.22, 0.22], [y, y + 0.03], [-0.35, 0.35], BLACK);
       }
-      batch.addGeometry(
-        new THREE.CylinderGeometry(0.025, 0.025, 0.2, 6).translate(0, 1.38, 0),
-        STEEL,
-      );
-      batch.addGeometry(ball(0.08, 0.08, 0.08, 8).translate(0, 1.5, 0), RED);
     });
     this.torso = this.addPart(
       'chassis',
@@ -87,8 +85,76 @@ export class RobotRig extends CarVisualRig {
       HIP_HEIGHT,
       0,
     );
+    const antenna = this.buildGeometry((batch) => {
+      batch.addGeometry(
+        new THREE.CylinderGeometry(0.025, 0.025, 0.2, 6).translate(0, 0.1, 0),
+        STEEL,
+      );
+      batch.addGeometry(ball(0.08, 0.08, 0.08, 8).translate(0, 0.22, 0), RED);
+    });
+    const antennaMesh = this.addPart(
+      'antenna',
+      antenna,
+      this.torso,
+      0,
+      1.28,
+      0,
+      false,
+    );
 
-    this.key = this.createKey(this.torso, 0, 0.4, 0.42);
+    // Retro ON/OFF toggle switch plate on the back
+    const switchPlate = this.buildGeometry((batch) => {
+      batch.addBox([-0.24, 0.24], [-0.2, 0.2], [-0.04, 0.08], STEEL);
+      batch.addBox([-0.14, 0.14], [-0.11, 0.11], [0.06, 0.11], BLACK);
+      batch.addGeometry(
+        longBar(0.04, 0.05, 8).translate(0.16, 0.11, 0.08),
+        GREEN,
+      );
+      batch.addGeometry(
+        longBar(0.04, 0.05, 8).translate(0.16, -0.11, 0.08),
+        RED,
+      );
+    });
+    this.addPart('switch_plate', switchPlate, this.torso, 0, 0.44, 0.43, false);
+
+    const lever = this.buildGeometry((batch) => {
+      batch.addGeometry(
+        new THREE.CylinderGeometry(0.035, 0.03, 0.22, 8)
+          .rotateX(Math.PI / 2)
+          .translate(0, 0, 0.12),
+        STEEL,
+      );
+      batch.addGeometry(
+        ball(0.075, 0.075, 0.075, 8).translate(0, 0, 0.24),
+        RED,
+      );
+    });
+    this.switchLever = this.addPart(
+      'switch_lever',
+      lever,
+      this.torso,
+      0,
+      0.44,
+      0.5,
+      false,
+    );
+    this.starter = this.switchLever;
+
+    const battery = this.buildGeometry((batch) => {
+      batch.addBox([-0.32, 0.32], [-0.14, 0.14], [-0.1, 0.12], MUSTARD);
+      batch.addBox([-0.34, 0.34], [0.06, 0.1], [-0.11, 0.13], RED);
+      batch.addBox([-0.2, -0.12], [0.14, 0.19], [-0.04, 0.04], STEEL);
+      batch.addBox([0.12, 0.2], [0.14, 0.19], [-0.04, 0.04], STEEL);
+    });
+    const batteryMesh = this.addPart(
+      'battery',
+      battery,
+      this.torso,
+      0,
+      0.1,
+      0.5,
+      false,
+    );
 
     const arm = this.buildGeometry((batch) => {
       batch.addGeometry(ball(0.19, 0.19, 0.19, 10), TIN_LIGHT);
@@ -117,9 +183,16 @@ export class RobotRig extends CarVisualRig {
     });
     this.leftLeg = this.addPart('leg_l', leg, this.root, -0.32, 0, 0);
     this.rightLeg = this.addPart('leg_r', leg, this.root, 0.32, 0, 0);
+
+    this.registerDetachable(antennaMesh);
+    this.registerDetachable(this.leftArm);
+    this.registerDetachable(this.rightArm);
+    this.registerDetachable(batteryMesh);
   }
 
   protected animate(driven: number): void {
+    const isOn = this.windUp >= 0.5 || driven > 0.1;
+    this.switchLever.rotation.x = isOn ? -0.55 : 0.55;
     const stride = Math.sin(driven * WALK);
     this.leftLeg.position.z = stride * 0.24;
     this.rightLeg.position.z = -stride * 0.24;

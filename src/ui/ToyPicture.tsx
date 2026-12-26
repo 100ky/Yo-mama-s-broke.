@@ -76,70 +76,97 @@ function WindUpKey({ at: [x, y] }: { at: Point }) {
 
 const TIN_CAR = (
   <>
-    <WindUpKey at={[-1.2, 0.74]} />
-    <Block from={[1.2, 0.24]} to={[1.42, 0.38]} round={0.06} fill={STEEL} />
-    <Block from={[-1.42, 0.24]} to={[-1.2, 0.38]} round={0.06} fill={STEEL} />
+    <WindUpKey at={[-1.12, 0.7]} />
+    <Block from={[1.18, 0.22]} to={[1.4, 0.36]} round={0.06} fill={STEEL} />
+    <Block from={[-1.36, 0.22]} to={[-1.12, 0.36]} round={0.06} fill={STEEL} />
+    {/* Vintage driver with red helmet and white goggles */}
+    <Disc at={[-0.14, 1.05]} r={0.23} fill="#e6b68c" />
+    <path d="M-.38 1.06a.24.24 0 0 1 .48 0Z" fill={RED} />
+    <Disc at={[0.04, 1.09]} r={0.09} fill={GLASS} />
+    {/* Open-cockpit roadster body */}
     <path
-      d="M-1.2.26H1.16Q1.27.3 1.24.52Q1.2.68.98.72L.4.8Q.26 1.12.05 1.16Q-.3 1.22-.55 1.12Q-.8.98-.9.78Q-1.2.74-1.25.5Q-1.27.3-1.2.26Z"
+      d="M-1.15.28H1.14Q1.28.34 1.22.62Q1.12.78.84.8H.28Q.16.66 0 .64H-.42Q-.6.68-.68.94Q-.96.98-1.14.78Q-1.28.56-1.15.28Z"
       fill={RED}
     />
-    <path
-      d="M-.88.8Q-.8.98-.55 1.12Q-.3 1.22.05 1.16Q.26 1.12.4.8Z"
-      fill={CREAM}
-    />
-    <path d="M.27.84.06 1.05-.18 1.07V.84Z" fill={GLASS} />
-    <path d="M-.3.84V1.07L-.5 1.03-.72.84Z" fill={GLASS} />
-    <path
-      d="M-1.22.64H.2Q.9.62 1.2.52Q.7.48.2.42H-1.22Z"
-      fill={CREAM}
-      stroke="none"
-    />
-    <Disc at={[1.13, 0.6]} r={0.12} ry={0.13} fill={YELLOW} />
+    {/* Windshield */}
+    <path d="M.24.78.42 1.08.34 1.1.16.78Z" fill={GLASS} />
+    {/* Side exhaust pipe */}
+    <Block from={[-0.45, 0.23]} to={[0.45, 0.31]} round={0.04} fill={STEEL} />
+    <Disc at={[1.12, 0.65]} r={0.13} fill={YELLOW} />
+    {/* Number 8 badge */}
+    <Disc at={[0.56, 0.54]} r={0.18} fill={WHITE} />
+    <g strokeWidth={0.055}>
+      <circle cx={0.56} cy={0.605} r={0.05} />
+      <circle cx={0.56} cy={0.485} r={0.065} />
+    </g>
+    {/* Chunky vintage racing wheels */}
     {[-0.82, 0.82].map((x) => (
       <g key={x}>
-        <path d={`M${x - 0.44}.34a.44.4 0 0 1 .88 0Z`} fill={RED} />
-        <Disc at={[x, 0.32]} r={0.31} fill={INK} />
-        <Disc at={[x, 0.32]} r={0.17} fill={CREAM} isPlain />
-        <Disc at={[x, 0.32]} r={0.07} fill={RED} isPlain />
+        <Disc at={[x, 0.34]} r={0.34} fill={INK} />
+        <Disc at={[x, 0.34]} r={0.19} fill={CREAM} isPlain />
+        <Disc at={[x, 0.34]} r={0.09} fill={RED} isPlain />
       </g>
     ))}
-    <Disc at={[0.02, 0.56]} r={0.2} fill={WHITE} />
-    <g strokeWidth={0.06}>
-      <circle cx={0.02} cy={0.625} r={0.055} />
-      <circle cx={0.02} cy={0.5} r={0.07} />
-    </g>
   </>
 );
 
 const DUCK = (
   <>
-    <WindUpKey at={[-1.02, 0.92]} />
-    <path d="M-.7 1.05-1.36 1.52Q-1.2 1.6-.4 1.4Z" fill={YELLOW} />
-    <Block from={[-1.16, 0.36]} to={[1.16, 0.52]} fill={GREEN} />
-    <Disc at={[1.27, 0.43]} r={0.08} fill={WHITE} />
-    <Disc at={[-0.1, 0.99]} r={0.94} ry={0.5} fill={YELLOW} />
+    <WindUpKey at={[-0.98, 0.94]} />
+    <path d="M-.64 1.05-1.24 1.54Q-1.08 1.62-.34 1.4Z" fill={YELLOW} />
+    {/* Wooden cart base */}
+    <Block from={[-1.12, 0.36]} to={[1.12, 0.52]} round={0.05} fill="#cfa162" />
+    <Block from={[-1.06, 0.4]} to={[1.06, 0.48]} fill={GREEN} />
+    <Disc at={[1.23, 0.44]} r={0.09} fill={WHITE} />
+    {/* Plump body */}
+    <Disc at={[-0.08, 1.02]} r={0.86} ry={0.52} fill={YELLOW} />
+    {/* Head & neck */}
     <path
-      d="M.2 1.2Q.3 1.6.2 1.7Q.3 2.05.62 2.05Q1.02 2.02 1.04 1.66Q1.02 1.42.86 1.3Q.9 1.1.7.95Z"
+      d="M.16 1.2Q.22 1.64.26 1.74Q.36 2.12.7 2.12Q1.1 2.08 1.12 1.7Q1.1 1.42.9 1.28Q.92 1.08.68.92Z"
       fill={YELLOW}
     />
-    <path d="M.2 1.42Q.55 1.24.92 1.36L.9 1.2Q.55 1.08.2 1.26Z" fill={TEAL} />
+    {/* Sailor cap */}
+    <path d="M.36 2.06.92 1.98.98 2.14.32 2.22Z" fill={WHITE} />
+    <path d="M.34 2.03.93 1.95.94 2.04.35 2.12Z" fill="#2e6496" />
+    {/* Collar & bow tie */}
     <path
-      d="M1 1.74Q1.44 1.74 1.46 1.62Q1.3 1.6 1.2 1.6Q1.36 1.55 1.3 1.5Q1.1 1.46.98 1.54Z"
+      d="M.22 1.4Q.56 1.2.9 1.32L.88 1.16Q.56 1.04.22 1.24Z"
+      fill="#2e6496"
+    />
+    <Disc at={[0.84, 1.24]} r={0.1} ry={0.07} fill={RED} />
+    {/* Broad smiling duckbill */}
+    <path
+      d="M1.02 1.76Q1.48 1.76 1.5 1.62Q1.34 1.58 1.18 1.58Q1.36 1.52 1.3 1.46Q1.08 1.44.96 1.54Z"
       fill={ORANGE}
     />
-    <Disc at={[0.78, 1.77]} r={0.11} ry={0.13} fill={WHITE} />
-    <Disc at={[0.81, 1.76]} r={0.05} ry={0.07} fill={INK} isPlain />
+    {/* Expressive eye + rosy cheek */}
+    <Disc at={[0.78, 1.78]} r={0.13} ry={0.14} fill={WHITE} />
+    <Disc at={[0.82, 1.77]} r={0.065} ry={0.08} fill={INK} isPlain />
+    <Disc at={[0.85, 1.8]} r={0.024} fill={WHITE} isPlain />
+    <Disc at={[0.84, 1.56]} r={0.07} ry={0.05} fill="#e87b6f" isPlain />
+    {/* Two-tone wooden wing */}
     <path
-      d="M-.78 1.16Q-.4 1.3.22 1.14Q.2.76-.24.72Q-.66.74-.78 1.16Z"
+      d="M-.74 1.14Q-.36 1.32.22 1.12Q.2.72-.22.68Q-.64.7-.74 1.14Z"
       fill={ORANGE}
     />
-    {[-0.76, 0.76].map((x) => (
+    {/* Chunky wooden wheels with flower hubs */}
+    {[-0.78, 0.78].map((x) => (
       <g key={x}>
-        <Disc at={[x, 0.32]} r={0.31} fill={RED} />
-        <Disc at={[x, 0.32]} r={0.1} fill={WHITE} isPlain />
-        <Disc at={[x, 0.52]} r={0.045} fill={WHITE} isPlain />
-        <Disc at={[x - 0.17, 0.22]} r={0.045} fill={WHITE} isPlain />
-        <Disc at={[x + 0.17, 0.22]} r={0.045} fill={WHITE} isPlain />
+        <Disc at={[x, 0.34]} r={0.34} fill={RED} />
+        <Disc at={[x, 0.34]} r={0.14} fill={WHITE} isPlain />
+        <Disc at={[x, 0.34]} r={0.06} fill={YELLOW} isPlain />
+        {[0, 90, 180, 270].map((deg) => (
+          <Disc
+            key={deg}
+            at={[
+              x + Math.cos((deg * Math.PI) / 180) * 0.22,
+              0.34 + Math.sin((deg * Math.PI) / 180) * 0.22,
+            ]}
+            r={0.045}
+            fill={WHITE}
+            isPlain
+          />
+        ))}
       </g>
     ))}
   </>
@@ -147,9 +174,14 @@ const DUCK = (
 
 const ENGINE = (
   <>
-    <WindUpKey at={[-1.16, 1]} />
+    {/* Cartoon smoke puffs from chimney */}
+    <Disc at={[0.96, 2.26]} r={0.16} ry={0.14} fill={WHITE} />
+    <Disc at={[0.66, 2.38]} r={0.21} ry={0.17} fill={WHITE} />
+    <Disc at={[0.26, 2.42]} r={0.24} ry={0.18} fill={WHITE} />
     <Block from={[-1.42, 0.5]} to={[-1.24, 0.66]} fill={STEEL} />
     <Block from={[1.24, 0.5]} to={[1.42, 0.66]} fill={STEEL} />
+    {/* Front cowcatcher */}
+    <path d="M1.24.66 1.54.2H1.18Z" fill={RED} />
     <Block from={[-1.26, 0.4]} to={[1.26, 0.68]} fill={INK} />
     <path d="M.9 1.5.86 1.98H1.2L1.15 1.5Z" fill={INK} />
     <Block from={[0.78, 1.94]} to={[1.28, 2.06]} round={0.05} fill={BRASS} />
@@ -251,9 +283,9 @@ const ROBOT = (
  * the ground. Only the robot faces the reader.
  */
 const PICTURES: Record<ToyKind, { viewBox: string; drawing: ReactNode }> = {
-  'tin-car': { viewBox: '-1.86 -1.5 3.4 1.6', drawing: TIN_CAR },
-  duck: { viewBox: '-1.7 -2.2 3.3 2.3', drawing: DUCK },
-  engine: { viewBox: '-1.85 -2.2 3.4 2.3', drawing: ENGINE },
+  'tin-car': { viewBox: '-1.86 -1.55 3.45 1.65', drawing: TIN_CAR },
+  duck: { viewBox: '-1.7 -2.35 3.35 2.45', drawing: DUCK },
+  engine: { viewBox: '-1.6 -2.7 3.3 2.8', drawing: ENGINE },
   robot: { viewBox: '-1.35 -2.42 2.7 2.5', drawing: ROBOT },
 };
 

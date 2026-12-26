@@ -1,24 +1,34 @@
 import type { InputCommand } from '../sim/types';
+import {
+  CONTROL_ACTIONS,
+  DEFAULT_KEY_BINDINGS,
+  type KeyBindings,
+  type PlayerKeyBindings,
+} from './keyBindings';
 
 export type TouchAction = 'left' | 'right' | 'gas' | 'brake' | 'drift' | 'item';
 
 export class InputManager {
   private readonly keys = new Set<string>();
   private readonly touch = new Set<TouchAction>();
+  private readonly boundKeys = new Set<string>();
+  private bindings: PlayerKeyBindings = DEFAULT_KEY_BINDINGS;
   private readonly handleKeyDown: (event: KeyboardEvent) => void;
   private readonly handleKeyUp: (event: KeyboardEvent) => void;
   private readonly handleBlur: () => void;
 
   constructor() {
+    this.rebuildBoundKeys();
+
     this.handleKeyDown = (event: KeyboardEvent) => {
       // Arrows also pick the track in the menu
-      const isPicking = event.target instanceof HTMLInputElement;
+      const isInteractive =
+        event.target instanceof HTMLInputElement ||
+        event.target instanceof HTMLButtonElement;
       if (
-        !isPicking &&
-        (event.code === 'ArrowUp' ||
-          event.code === 'ArrowDown' ||
-          event.code === 'ArrowLeft' ||
-          event.code === 'ArrowRight' ||
+        !isInteractive &&
+        (this.boundKeys.has(event.code) ||
+          event.code.startsWith('Arrow') ||
           event.code === 'Space')
       ) {
         event.preventDefault();
@@ -39,6 +49,21 @@ export class InputManager {
     window.addEventListener('blur', this.handleBlur);
   }
 
+  setBindings(bindings: PlayerKeyBindings): void {
+    if (this.bindings === bindings) return;
+    this.bindings = bindings;
+    this.rebuildBoundKeys();
+  }
+
+  private rebuildBoundKeys(): void {
+    this.boundKeys.clear();
+    for (const player of this.bindings) {
+      for (const { action } of CONTROL_ACTIONS) {
+        this.boundKeys.add(player[action]);
+      }
+    }
+  }
+
   setTouchAction(action: TouchAction, active: boolean): void {
     if (active) {
       this.touch.add(action);
@@ -47,28 +72,26 @@ export class InputManager {
     }
   }
 
-  sampleCommand(tick: number): InputCommand {
+  sampleCommand(
+    tick: number,
+    bindings: KeyBindings = this.bindings[0],
+    includeTouch = true,
+  ): InputCommand {
     const gas =
-      this.keys.has('KeyW') ||
-      this.keys.has('ArrowUp') ||
-      this.touch.has('gas');
+      this.keys.has(bindings.gas) || (includeTouch && this.touch.has('gas'));
     const brake =
-      this.keys.has('KeyS') ||
-      this.keys.has('ArrowDown') ||
-      this.touch.has('brake');
+      this.keys.has(bindings.brake) ||
+      (includeTouch && this.touch.has('brake'));
     const left =
-      this.keys.has('KeyA') ||
-      this.keys.has('ArrowLeft') ||
-      this.touch.has('left');
+      this.keys.has(bindings.left) || (includeTouch && this.touch.has('left'));
     const right =
-      this.keys.has('KeyD') ||
-      this.keys.has('ArrowRight') ||
-      this.touch.has('right');
-    const drift = this.keys.has('Space') || this.touch.has('drift');
+      this.keys.has(bindings.right) ||
+      (includeTouch && this.touch.has('right'));
+    const drift =
+      this.keys.has(bindings.drift) ||
+      (includeTouch && this.touch.has('drift'));
     const useItem =
-      this.keys.has('KeyE') ||
-      this.keys.has('ShiftLeft') ||
-      this.touch.has('item');
+      this.keys.has(bindings.item) || (includeTouch && this.touch.has('item'));
 
     return {
       tick,
@@ -77,6 +100,16 @@ export class InputManager {
       drift,
       useItem,
     };
+  }
+
+  sampleCommands(tick: number, playerCount: 1 | 2): readonly InputCommand[] {
+    if (playerCount === 1) {
+      return [this.sampleCommand(tick, this.bindings[0], true)];
+    }
+    return [
+      this.sampleCommand(tick, this.bindings[0], true),
+      this.sampleCommand(tick, this.bindings[1], false),
+    ];
   }
 
   reset(): void {

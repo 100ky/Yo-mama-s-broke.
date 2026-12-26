@@ -50,7 +50,7 @@ describe('LocalSession', () => {
       const lap = createTrack({ ...definition, laps: 1 });
       const isRacing = ({ lapTimesMs }: CarSnapshot, i: number) =>
         i !== PLAYER && lapTimesMs.length === 0;
-      for (const seed of [1, 40]) {
+      for (const seed of [1, 12, 40]) {
         await withSession(
           (session) => {
             while (session.getTick() < 60 * 60) {
@@ -99,5 +99,36 @@ describe('LocalSession', () => {
         first.cars[0].position,
       );
     });
+  });
+
+  it('drives two local players independently and hands finished cars to the co-driver', async () => {
+    const racers = lineUpRacers('tin-car', 'duck');
+    const session = new LocalSession(track, racers, 3);
+    await session.init();
+    try {
+      const p1Bot = new BotController(track, { pace: 27, lane: 0 }, 1, 2, 2);
+      let latest = session.getCurrentSnapshot();
+      while (latest.cars[2].lapTimesMs.length === 0) {
+        latest = session.step([
+          { ...BLIND_DRIVER, ...p1Bot.drive(latest) },
+          { tick: 0, throttle: 0, steer: 0, drift: false, useItem: false },
+        ]);
+      }
+
+      const p1Progress = latest.cars[2].progress;
+      const p2Progress = latest.cars[3].progress;
+      for (let i = 0; i < 300; i += 1) {
+        latest = session.step([
+          { tick: 0, throttle: 0, steer: 0, drift: false, useItem: false },
+          { tick: 0, throttle: 0, steer: 0, drift: false, useItem: false },
+        ]);
+      }
+      // Finished P1 keeps racing via CO_DRIVER, while P2 stays parked (may get lightly bumped)
+      expect(latest.cars[2].progress).toBeGreaterThan(p1Progress + 70);
+      expect(Math.abs(latest.cars[3].progress - p2Progress)).toBeLessThan(2);
+      expect(latest.cars[3].speed).toBeLessThan(1);
+    } finally {
+      session.dispose();
+    }
   });
 });

@@ -449,6 +449,91 @@ const RECIPES = {
       ]);
     },
   },
+  /** Boost pad or spring turbo surge. */
+  boost: {
+    seconds: 0.55,
+    volume: 0.5,
+    draw: (sketch) => {
+      sketch.sing(
+        0,
+        0.52,
+        [1, 0.35, 0.15],
+        (part) => 360 * 2.8 ** part,
+        (part) => 0.48 * Math.min(1, part * 12, (1 - part) * 5),
+      );
+      sketch.hiss(0.01, 1800, 1.2, 0.25, 0.22, 0.04);
+    },
+  },
+  /** Mystery item box picked up. */
+  pickup: {
+    seconds: 0.45,
+    volume: 0.45,
+    draw: (sketch) => {
+      playMusicBox(sketch, [
+        [0.01, C6],
+        [0.08, E6],
+        [0.15, G6],
+      ]);
+    },
+  },
+  /** Screw/nut tightening or garage upgrade. */
+  repair: {
+    seconds: 0.35,
+    volume: 0.55,
+    draw: (sketch) => {
+      strike(sketch, TIN, 0.01, 1450, 0.5);
+      strike(sketch, TIN, 0.09, 1780, 0.7);
+      strike(sketch, COG, 0.15, 2400, 0.4);
+    },
+  },
+  /** A loose toy part pops off the car. */
+  partOff: {
+    seconds: 0.5,
+    volume: 0.75,
+    draw: (sketch) => {
+      strike(sketch, TIN, 0.01, 980, 0.75);
+      sketch.sing(
+        0.02,
+        0.38,
+        [1, 0.25],
+        (part) => 620 * 0.45 ** part,
+        (part) => 0.35 * Math.min(1, part * 14, (1 - part) * 5),
+      );
+      strike(sketch, TIN, 0.14, 1320, 0.3);
+      strike(sketch, WOOD, 0.24, 520, 0.35);
+    },
+  },
+  /** Elastic pop when firing a marble or dropping a brick. */
+  shoot: {
+    seconds: 0.25,
+    volume: 0.5,
+    draw: (sketch) => {
+      sketch.sing(
+        0.005,
+        0.18,
+        [1, 0.2],
+        (part) => 280 * 3.1 ** (1 - part),
+        (part) => 0.55 * Math.min(1, part * 20, (1 - part) * 6),
+      );
+      sketch.hiss(0.01, 2200, 1.4, 0.16, 0.03, 0.005);
+    },
+  },
+  /** Comical wobble after getting hit by a weapon. */
+  spinOut: {
+    seconds: 0.6,
+    volume: 0.55,
+    draw: (sketch) => {
+      sketch.sing(
+        0.01,
+        0.55,
+        [1, 0.3, 0.1],
+        (part) =>
+          (580 - 290 * part) * (1 + 0.18 * Math.sin(2 * Math.PI * 8 * part)),
+        (part) => 0.45 * Math.min(1, part * 12, (1 - part) * 5),
+      );
+      strike(sketch, WOOD, 0.02, 340, 0.45);
+    },
+  },
   /** For the last racer the music box runs out of spring. */
   lose: {
     seconds: TUNE_AT + 2.4,

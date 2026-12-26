@@ -132,7 +132,7 @@ export class Children {
   private readonly track: Track;
   private readonly rigs: readonly CarVisualRig[];
   private readonly lookouts: readonly Lookout[];
-  private readonly playerIndex: number;
+  private readonly playerIndices: readonly number[];
   private readonly watchers: readonly Watcher[];
   private readonly rescueArms: readonly RescueArm[];
   private readonly prng = createPrng(12);
@@ -171,13 +171,14 @@ export class Children {
     track: Track,
     rigs: readonly CarVisualRig[],
     lookouts: readonly Lookout[],
-    playerIndex: number,
+    playerIndices: number | readonly number[],
   ) {
     this.root.name = 'children_root';
     this.track = track;
     this.rigs = rigs;
     this.lookouts = lookouts;
-    this.playerIndex = playerIndex;
+    this.playerIndices =
+      typeof playerIndices === 'number' ? [playerIndices] : playerIndices;
     this.isDecided = lookouts.map(() => false);
 
     // The nearer hand has the toy in front
@@ -277,11 +278,15 @@ export class Children {
 
   // --- The menu --------------------------------------------------------------
 
-  /** The girl holds the player's toy on her palm and both look at it. */
-  present(car: CarSnapshot, dt: number): void {
+  /** The girl holds the picked player's toy on her palm and both look at it. */
+  present(
+    car: CarSnapshot,
+    dt: number,
+    shownIndex = this.playerIndices[0],
+  ): void {
     this.time += dt;
     const [boy, girl] = this.watchers;
-    const rig = this.rigs[this.playerIndex];
+    const rig = this.rigs[shownIndex];
     if (!this.shown) {
       this.gather(boy.child, -17, 5.5, CURIOUS, -0.35);
       this.gather(girl.child, -15, -4.5, SHOWING, 0);
@@ -325,7 +330,7 @@ export class Children {
     for (const { child } of this.watchers) {
       child.joy = 0.8;
       child.surprise *= Math.exp(-SURPRISE_RATE * 0.4 * dt);
-      this.watchToy(child, this.playerIndex, dt);
+      this.watchToy(child, shownIndex, dt);
     }
   }
 
@@ -390,7 +395,11 @@ export class Children {
     }
     child.setPosture(isRacing ? CHEERING : KNEELING);
     child.joy = isRacing ? 1 : 0.45;
-    this.watchToy(child, isRacing ? this.playerIndex : side < 0 ? 0 : 1, dt);
+    this.watchToy(
+      child,
+      isRacing ? this.playerIndices[0] : side < 0 ? 0 : 1,
+      dt,
+    );
   }
 
   /** The palm is on the roof, the fingers reach over the far side. */
@@ -414,7 +423,7 @@ export class Children {
     arm.bendFingers(HOLDING_HAND);
   }
 
-  /** One turn of the wrist in every second of the countdown. */
+  /** One turn of the wrist (key), flick (switch), or gentle tap (steam). */
   private windUp(
     child: Child,
     arm: Arm,
@@ -429,9 +438,7 @@ export class Children {
       turn < 0 ? 0 : THREE.MathUtils.smoothstep(played, 0.05, 0.5);
     const returning =
       turn < 0 ? 0 : THREE.MathUtils.smoothstep(played, 0.58, 0.95);
-    rig.windUp = 2 * WRIST_TURN * (Math.max(0, turn) + turning);
 
-    // From behind, above and the side, so that players see their toy
     this.readFrame(rig);
     const { reach, back } = this;
     reach
@@ -440,7 +447,45 @@ export class Children {
       .addScaledVector(this.up, -0.62)
       .addScaledVector(this.right, -side * 0.6)
       .normalize();
-    rig.key
+
+    if (rig.starterKind === 'switch') {
+      rig.windUp = turn >= 2 ? 1 : 0;
+      const tapLift = turn >= 2 ? 0.35 : Math.sin(played * Math.PI) * 0.25;
+      rig.starter
+        .getWorldPosition(this.wrist)
+        .addScaledVector(this.forward, -0.5)
+        .addScaledVector(this.up, tapLift)
+        .addScaledVector(reach, -PINCH_REACH * 0.95);
+      back.copy(this.up).projectOnPlane(reach).normalize();
+      this.fingers
+        .copy(reach)
+        .multiplyScalar(Math.cos(PINCH_ANGLE))
+        .addScaledVector(back, Math.sin(PINCH_ANGLE));
+      this.placeHand(child, arm, approach(HAND_RATE, dt));
+      arm.bendFingers(turn >= 2 ? PINCHING_HAND : OPEN_HAND);
+      return;
+    }
+
+    if (rig.starterKind === 'steam') {
+      rig.windUp = Math.max(0, turn + turning);
+      const pat = Math.sin(played * Math.PI) * 0.45;
+      rig.starter
+        .getWorldPosition(this.wrist)
+        .addScaledVector(this.up, 2.2 + pat)
+        .addScaledVector(this.right, side * 0.8);
+      this.fingers
+        .copy(this.up)
+        .multiplyScalar(-0.7)
+        .addScaledVector(this.right, -side * 0.5);
+      back.copy(this.up);
+      this.placeHand(child, arm, approach(HAND_RATE, dt));
+      arm.bendFingers(OPEN_HAND);
+      return;
+    }
+
+    rig.windUp = 2 * WRIST_TURN * (Math.max(0, turn) + turning);
+    // From behind, above and the side, so that players see their toy
+    rig.starter
       .getWorldPosition(this.wrist)
       .addScaledVector(this.forward, -0.45)
       .addScaledVector(reach, -PINCH_REACH);
@@ -482,23 +527,36 @@ export class Children {
   }
 
   private watchRace({ cars }: WorldSnapshot, dt: number): void {
-    const player = cars[this.playerIndex];
     const { length } = this.track;
-    const distance = ((player.progress % length) + length) % length;
     for (let i = 0; i < this.lookouts.length; i += 1) {
-      if (!this.isOpen(this.lookouts[i], distance)) {
+      const lookout = this.lookouts[i];
+      const isAnyOpen = this.playerIndices.some((index) => {
+        const { progress } = cars[index];
+        return this.isOpen(lookout, ((progress % length) + length) % length);
+      });
+      if (!isAnyOpen) {
         this.isDecided[i] = false;
       } else if (!this.isDecided[i]) {
         this.isDecided[i] = true;
-        if (this.prng.next() < LOOKOUT_CHANCE) this.sendTo(this.lookouts[i]);
+        if (this.prng.next() < LOOKOUT_CHANCE) this.sendTo(lookout);
       }
     }
 
-    const isFlying = !player.isGrounded || player.isHeld;
+    const focusIndex = this.playerIndices[0];
+    const focusCar = cars[focusIndex];
+    const isFlying = !focusCar.isGrounded || focusCar.isHeld;
     for (const watcher of this.watchers) {
       const { lookout, child, arms } = watcher;
       if (!lookout) continue;
-      const isOpen = this.isOpen(lookout, distance);
+      const watcherIndex =
+        this.playerIndices.find((index) => {
+          const { progress } = cars[index];
+          return this.isOpen(lookout, ((progress % length) + length) % length);
+        }) ?? focusIndex;
+      const isOpen = this.playerIndices.some((index) => {
+        const { progress } = cars[index];
+        return this.isOpen(lookout, ((progress % length) + length) % length);
+      });
       const { y = 0, cover = 0 } = lookout;
       watcher.presence +=
         ((isOpen ? 1 : 0) - watcher.presence) *
@@ -517,7 +575,7 @@ export class Children {
         this.placeHand(child, arm, 1);
         arm.solve();
       }
-      this.watchToy(child, this.playerIndex, dt);
+      this.watchToy(child, watcherIndex, dt);
     }
   }
 

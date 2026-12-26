@@ -2,6 +2,7 @@ export const FIXED_DT = 1 / 60;
 export const TICK_MS = 1000 * FIXED_DT;
 export const MAX_FRAME_DT = 0.1;
 export const PLAYER_CAR_ID = 'player';
+export const SECOND_PLAYER_CAR_ID = 'player-2';
 /** The countdown begins with hands that put the cars on the grid one by one. */
 export const PLACING_TICKS = 132;
 /** Then they wind the cars up: 3, 2, 1. */
@@ -32,7 +33,40 @@ export interface InputCommand {
 }
 
 /** What steers a car: the same for a player, a bot and later a remote player. */
-export type CarInput = Pick<InputCommand, 'throttle' | 'steer' | 'drift'>;
+export type CarInput = Pick<InputCommand, 'throttle' | 'steer' | 'drift'> & {
+  useItem?: boolean;
+};
+
+export type ItemKind =
+  'marble' | 'homing-marble' | 'lego' | 'spring-boost' | 'magnet-wrench';
+
+export type PickupKind = 'item-box' | 'screw' | 'nut';
+export type HazardKind = 'marble' | 'homing-marble' | 'lego';
+
+export interface PickupSnapshot {
+  id: number;
+  kind: PickupKind;
+  position: Vec3;
+  active: boolean;
+}
+
+export interface HazardSnapshot {
+  id: number;
+  kind: HazardKind;
+  position: Vec3;
+  yaw: number;
+}
+
+/** Number of detached visual parts tracked in bits 0..3 of damageMask. */
+export function countBrokenParts(damageMask: number): number {
+  let count = 0;
+  let mask = damageMask & 0xf;
+  while (mask !== 0) {
+    count += mask & 1;
+    mask >>= 1;
+  }
+  return count;
+}
 
 export interface CarSnapshot {
   id: string;
@@ -48,8 +82,20 @@ export interface CarSnapshot {
   isHeld: boolean;
   /** Speed change from hitting a wall or a car in this tick [m/s], 0 without a hit. */
   impact: number;
-  /** Bitmask of detached visual parts for future damage sync */
+  /** Bitmask of detached visual parts (bits 0..3). */
   damageMask: number;
+  /** Current health points (životy), 0 triggers rescue pit-stop. */
+  hp: number;
+  /** Maximum health points for this car's build. */
+  maxHp: number;
+  /** Currently held Mario Kart-style item, or null. */
+  heldItem: ItemKind | null;
+  /** Active speed boost from a boost pad or item. */
+  isBoosting: boolean;
+  /** Brief spin-out after getting hit by a weapon. */
+  isStunned: boolean;
+  /** 0..1 progress toward the next part shaking loose. */
+  wear: number;
   /** Centreline distance past the start line [m], negative on the grid. */
   progress: number;
   /** Distance from the centreline [m], positive to the right of it. */
@@ -73,4 +119,6 @@ export interface WorldSnapshot {
   tick: number;
   race: RaceSnapshot;
   cars: readonly CarSnapshot[];
+  pickups: readonly PickupSnapshot[];
+  hazards: readonly HazardSnapshot[];
 }

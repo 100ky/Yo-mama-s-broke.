@@ -2,45 +2,59 @@ import { BotController, type BotSkill } from '../sim/BotController';
 import type { RacerDefinition } from '../sim/racers';
 import { SimulationWorld } from '../sim/SimulationWorld';
 import type { Track } from '../sim/track';
-import {
-  type InputCommand,
-  PLAYER_CAR_ID,
-  type WorldSnapshot,
-} from '../sim/types';
+import type { InputCommand, WorldSnapshot } from '../sim/types';
+import type { CarBuild } from '../sim/upgrades';
 import type { SessionDriver } from './SessionDriver';
 
 const EMPTY_SNAPSHOT: WorldSnapshot = {
   tick: 0,
   race: { totalLaps: 0, countdownTicks: 0, timeMs: 0 },
   cars: [],
+  pickups: [],
+  hazards: [],
 };
 
-/** Drives the player's car after the finish. */
-const CO_DRIVER: BotSkill = { pace: 25, lane: 0 };
+/** Drives a human player's car after the finish. */
+const CO_DRIVER: BotSkill = { pace: 26, lane: 0 };
 
-/** Race of one local player against bots. */
+function asCommandList(
+  localInput: InputCommand | readonly InputCommand[],
+): readonly InputCommand[] {
+  return Array.isArray(localInput) ? localInput : [localInput as InputCommand];
+}
+
+/** Race of one or two local players against bots. */
 export class LocalSession implements SessionDriver {
   private readonly track: Track;
   private readonly racers: readonly RacerDefinition[];
-  private readonly playerIndex: number;
+  private readonly playerIndices: readonly number[];
   private readonly seed: number;
+  private readonly builds?: readonly CarBuild[];
   private races = 0;
   private world: SimulationWorld | null = null;
   private bots: readonly BotController[] = [];
   private prevSnapshot = EMPTY_SNAPSHOT;
   private currSnapshot = EMPTY_SNAPSHOT;
 
-  constructor(track: Track, racers: readonly RacerDefinition[], seed = 1) {
+  constructor(
+    track: Track,
+    racers: readonly RacerDefinition[],
+    seed = 1,
+    builds?: readonly CarBuild[],
+  ) {
     this.track = track;
     this.racers = racers;
-    this.playerIndex = racers.findIndex(({ id }) => id === PLAYER_CAR_ID);
+    this.playerIndices = racers.flatMap(({ bot }, i) => (bot ? [] : [i]));
     this.seed = seed;
+    this.builds = builds;
   }
 
   async init(): Promise<void> {
     if (this.world) return;
     const carIds = this.racers.map(({ id }) => id);
-    this.lineUp(await SimulationWorld.create(this.track, carIds, this.seed));
+    this.lineUp(
+      await SimulationWorld.create(this.track, carIds, this.seed, this.builds),
+    );
   }
 
   restart(): void {
@@ -60,7 +74,7 @@ export class LocalSession implements SessionDriver {
         bot ?? CO_DRIVER,
         seed,
         i,
-        this.playerIndex,
+        this.playerIndices,
       );
     });
     this.races += 1;
@@ -68,16 +82,21 @@ export class LocalSession implements SessionDriver {
     this.currSnapshot = this.prevSnapshot;
   }
 
-  step(localInput: InputCommand): WorldSnapshot {
+  step(localInput: InputCommand | readonly InputCommand[]): WorldSnapshot {
     if (!this.world) {
       throw new Error('LocalSession.step() called before init()');
     }
+    const commands = asCommandList(localInput);
     const snapshot = this.currSnapshot;
-    const player = snapshot.cars[this.playerIndex];
-    const hasFinished = player.lapTimesMs.length >= snapshot.race.totalLaps;
-    const inputs = this.bots.map((bot, i) =>
-      i === this.playerIndex && !hasFinished ? localInput : bot.drive(snapshot),
-    );
+    const inputs = this.bots.map((bot, i) => {
+      const slot = this.playerIndices.indexOf(i);
+      const hasFinished =
+        snapshot.cars[i].lapTimesMs.length >= snapshot.race.totalLaps;
+      if (slot >= 0 && commands[slot] && !hasFinished) {
+        return commands[slot];
+      }
+      return bot.drive(snapshot);
+    });
     this.prevSnapshot = snapshot;
     this.currSnapshot = this.world.step(inputs);
     return this.currSnapshot;

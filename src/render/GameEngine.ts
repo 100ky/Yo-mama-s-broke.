@@ -43,12 +43,14 @@ export class GameEngine {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene: THREE.Scene;
   private readonly chase: ChaseCamera;
+  private readonly secondChase: ChaseCamera;
   /** The background has the same colour, so walls far away melt into it. */
   private readonly haze = CLEAR_HAZE.clone();
   private readonly sunLight: THREE.DirectionalLight;
   private stage: Stage;
   private pickedTrack: TrackDefinition | null = null;
   private racers = useGameStore.getState().racers;
+  private upgrades = useGameStore.getState().upgrades;
 
   // Pre-allocated scratch vectors to avoid per-frame GC allocations
   private readonly shadowFocus = new THREE.Vector3();
@@ -66,8 +68,15 @@ export class GameEngine {
   private accumulator = 0;
   private lastTelemetryMs = 0;
   private shownCountdown = 0;
+  private shownItem: string | null = null;
+  private shownDamage = 0;
+  private shownHp = 0;
+  private shownP2Item: string | null = null;
+  private shownP2Damage = 0;
+  private shownP2Hp = 0;
   private raceId = 0;
   private reportedLaps = 0;
+  private reportedSecondLaps = 0;
   private reportedFinishers = 0;
   private frameTimeAvgMs = 16.67;
   private currentDpr = 1;
@@ -107,6 +116,7 @@ export class GameEngine {
 
     const aspect = host.clientWidth / Math.max(1, host.clientHeight);
     this.chase = new ChaseCamera(aspect);
+    this.secondChase = new ChaseCamera(aspect);
 
     const hemiLight = new THREE.HemisphereLight(0xfff1d8, 0xc49a6c, 1.75);
     this.scene.add(hemiLight);
@@ -138,9 +148,8 @@ export class GameEngine {
       this.maxDpr = maxDpr;
       this.renderer.setPixelRatio(this.currentDpr);
       this.renderer.setSize(width, height);
-      const { camera } = this.chase;
-      camera.aspect = width / height;
-      camera.updateProjectionMatrix();
+      this.setCameraAspect(this.chase.camera, width / height);
+      this.setCameraAspect(this.secondChase.camera, width / height);
     };
 
     this.handleVisibilityChange = () => {
@@ -161,13 +170,14 @@ export class GameEngine {
 
   /** Builds the picked track; the race on it can start a moment later. */
   private createStage(): Stage {
-    const { track, racers } = useGameStore.getState();
-    const stage = new Stage(track, racers);
+    const { track, racers, upgrades } = useGameStore.getState();
+    const stage = new Stage(track, racers, upgrades);
     this.scene.add(stage.root);
     this.haze.color.copy(CLEAR_HAZE.color);
     this.haze.near = CLEAR_HAZE.near;
     this.haze.far = CLEAR_HAZE.far;
     this.chase.cut();
+    this.secondChase.cut();
     return stage;
   }
 
@@ -237,7 +247,17 @@ export class GameEngine {
       }
     }
 
-    const { phase, raceId, racers, track } = useGameStore.getState();
+    const {
+      phase,
+      raceId,
+      racers,
+      upgrades,
+      track,
+      playerCount,
+      keyBindings,
+      lastPickedPlayer,
+    } = useGameStore.getState();
+    this.inputManager.setBindings(keyBindings);
     const clampedDt = Math.min(rawDtSec, MAX_FRAME_DT);
 
     if (track !== this.stage.definition) {
@@ -245,17 +265,31 @@ export class GameEngine {
       const isShown = track === this.pickedTrack;
       this.pickedTrack = track;
       if (!isShown) return;
+      this.upgrades = upgrades;
       this.stage.dispose();
       this.stage = this.createStage();
       this.chase.showTrack();
       void this.stage.init();
+    } else if (upgrades !== this.upgrades) {
+      this.upgrades = upgrades;
+      this.stage.dispose();
+      this.stage = this.createStage();
+      void this.stage.init();
+    }
+    if (racers !== this.racers) {
+      const nextSlotKey = racers.map(({ id }) => id).join(',');
+      this.racers = racers;
+      if (nextSlotKey !== this.stage.slotKey) {
+        this.stage.dispose();
+        this.stage = this.createStage();
+        this.chase.showToy();
+        void this.stage.init();
+      } else {
+        this.stage.lineUp(racers);
+        this.chase.showToy();
+      }
     }
     const { stage } = this;
-    if (racers !== this.racers) {
-      this.racers = racers;
-      stage.lineUp(racers);
-      this.chase.showToy();
-    }
     if (!stage.isReady) return;
 
     if (raceId !== this.raceId) {
@@ -263,54 +297,138 @@ export class GameEngine {
       stage.restart();
       this.accumulator = 0;
       this.reportedLaps = 0;
+      this.reportedSecondLaps = 0;
       this.reportedFinishers = 0;
       this.chase.cut();
+      this.secondChase.cut();
     }
 
     // The race goes on behind the results
     if (phase === 'racing' || phase === 'finished') {
       this.accumulator += clampedDt;
       while (this.accumulator >= FIXED_DT) {
-        const input = this.inputManager.sampleCommand(stage.session.getTick());
-        this.audio.playTick(stage.session.step(input));
+        const inputs = this.inputManager.sampleCommands(
+          stage.session.getTick(),
+          playerCount,
+        );
+        this.audio.playTick(stage.session.step(inputs));
         this.accumulator -= FIXED_DT;
       }
     }
 
-    const { player } = stage;
-    if (phase === 'menu') {
-      this.chase.tour(stage.track, stage.portrait, clampedDt);
-      stage.present(this.chase.isAtChildren, clampedDt);
-      this.chase.camera.getWorldDirection(this.shadowFocus);
-      this.shadowFocus
-        .multiplyScalar(SHADOW_LEAD)
-        .add(this.chase.camera.position);
-    } else {
+    const width = this.host.clientWidth;
+    const height = Math.max(2, this.host.clientHeight);
+    const snapshot = stage.session.getCurrentSnapshot();
+    const { player, secondPlayer } = stage;
+    const isSplit =
+      phase !== 'menu' &&
+      secondPlayer !== undefined &&
+      snapshot.race.countdownTicks <= WINDING_TICKS;
+
+    if (isSplit) {
       stage.sync(this.accumulator / FIXED_DT, clampedDt);
-      const { tick, race } = stage.session.getCurrentSnapshot();
-      if (race.countdownTicks > WINDING_TICKS) {
-        const ticks = tick + this.accumulator / FIXED_DT;
-        this.chase.intro(stage.track, ticks / PLACING_TICKS);
-      } else {
-        this.chase.follow(player, clampedDt);
-      }
+      const bottomHeight = Math.floor(height / 2);
+      const topHeight = height - bottomHeight;
+      this.renderer.setScissorTest(true);
+
+      this.setCameraAspect(this.chase.camera, width / Math.max(1, topHeight));
+      this.chase.follow(
+        player,
+        clampedDt,
+        snapshot.cars[stage.playerIndex].isBoosting,
+      );
       this.shadowFocus
         .copy(player.forward)
         .setY(0)
         .multiplyScalar(SHADOW_LEAD)
         .add(player.root.position);
-    }
-    this.aimSun(this.shadowFocus);
-    stage.adaptToCamera(
-      clampedDt,
-      this.chase.camera.position,
-      this.haze,
-      CLEAR_HAZE,
-    );
-    this.reportRace(nowMs, stage.session.getCurrentSnapshot());
+      this.aimSun(this.shadowFocus);
+      stage.adaptToCamera(
+        clampedDt,
+        this.chase.camera.position,
+        this.haze,
+        CLEAR_HAZE,
+      );
+      this.renderer.setViewport(0, bottomHeight, width, topHeight);
+      this.renderer.setScissor(0, bottomHeight, width, topHeight);
+      this.renderer.render(this.scene, this.chase.camera);
 
-    this.renderer.render(this.scene, this.chase.camera);
+      this.setCameraAspect(
+        this.secondChase.camera,
+        width / Math.max(1, bottomHeight),
+      );
+      const secondIdx = stage.playerIndices[1];
+      this.secondChase.follow(
+        secondPlayer,
+        clampedDt,
+        secondIdx !== undefined ? snapshot.cars[secondIdx].isBoosting : false,
+      );
+      this.shadowFocus
+        .copy(secondPlayer.forward)
+        .setY(0)
+        .multiplyScalar(SHADOW_LEAD)
+        .add(secondPlayer.root.position);
+      this.aimSun(this.shadowFocus);
+      // Pass dt = 0 so room animations do not advance twice per frame
+      stage.adaptToCamera(
+        0,
+        this.secondChase.camera.position,
+        this.haze,
+        CLEAR_HAZE,
+      );
+      this.renderer.setViewport(0, 0, width, bottomHeight);
+      this.renderer.setScissor(0, 0, width, bottomHeight);
+      this.renderer.render(this.scene, this.secondChase.camera);
+    } else {
+      this.renderer.setScissorTest(false);
+      this.renderer.setViewport(0, 0, width, height);
+      this.setCameraAspect(this.chase.camera, width / height);
+      if (phase === 'menu') {
+        this.chase.tour(stage.track, stage.portrait, clampedDt);
+        stage.present(this.chase.isAtChildren, clampedDt, lastPickedPlayer);
+        this.chase.camera.getWorldDirection(this.shadowFocus);
+        this.shadowFocus
+          .multiplyScalar(SHADOW_LEAD)
+          .add(this.chase.camera.position);
+      } else {
+        stage.sync(this.accumulator / FIXED_DT, clampedDt);
+        if (snapshot.race.countdownTicks > WINDING_TICKS) {
+          const ticks = snapshot.tick + this.accumulator / FIXED_DT;
+          this.chase.intro(stage.track, ticks / PLACING_TICKS);
+        } else {
+          this.chase.follow(
+            player,
+            clampedDt,
+            snapshot.cars[stage.playerIndex].isBoosting,
+          );
+        }
+        this.shadowFocus
+          .copy(player.forward)
+          .setY(0)
+          .multiplyScalar(SHADOW_LEAD)
+          .add(player.root.position);
+      }
+      this.aimSun(this.shadowFocus);
+      stage.adaptToCamera(
+        clampedDt,
+        this.chase.camera.position,
+        this.haze,
+        CLEAR_HAZE,
+      );
+      this.renderer.render(this.scene, this.chase.camera);
+    }
+
+    this.reportRace(nowMs, snapshot);
     this.stats?.update();
+  }
+
+  private setCameraAspect(
+    camera: THREE.PerspectiveCamera,
+    aspect: number,
+  ): void {
+    if (Math.abs(camera.aspect - aspect) <= 1e-4) return;
+    camera.aspect = aspect;
+    camera.updateProjectionMatrix();
   }
 
   /**
@@ -341,14 +459,23 @@ export class GameEngine {
     const { race, cars } = snapshot;
     const car = cars[this.stage.playerIndex];
     const { lapTimesMs } = car;
+    const secondIndex = this.stage.playerIndices[1];
+    const secondCar = secondIndex === undefined ? undefined : cars[secondIndex];
 
     if (lapTimesMs.length > this.reportedLaps) {
-      store.completeLap(lapTimesMs[this.reportedLaps]);
+      store.completeLap(lapTimesMs[this.reportedLaps], 1);
       this.reportedLaps += 1;
     }
+    if (secondCar && secondCar.lapTimesMs.length > this.reportedSecondLaps) {
+      store.completeLap(secondCar.lapTimesMs[this.reportedSecondLaps], 2);
+      this.reportedSecondLaps += 1;
+    }
 
-    // The results open after the player's last lap and grow as others arrive
-    if (this.reportedLaps === race.totalLaps) {
+    // The results open once all human players have finished and grow as bots arrive
+    const allHumansFinished =
+      this.reportedLaps >= race.totalLaps &&
+      (!secondCar || this.reportedSecondLaps >= race.totalLaps);
+    if (allHumansFinished) {
       let finishers = 0;
       for (const other of cars) {
         if (other.lapTimesMs.length >= race.totalLaps) finishers += 1;
@@ -360,18 +487,38 @@ export class GameEngine {
     }
 
     const countdown = Math.ceil(race.countdownTicks * FIXED_DT);
-    if (
-      nowMs - this.lastTelemetryMs < TELEMETRY_INTERVAL_MS &&
-      countdown === this.shownCountdown
-    ) {
+    const p2Item = secondCar?.heldItem ?? null;
+    const p2Damage = secondCar?.damageMask ?? 0;
+    const p2Hp = secondCar?.hp ?? 0;
+    const urgentChange =
+      countdown !== this.shownCountdown ||
+      car.heldItem !== this.shownItem ||
+      car.damageMask !== this.shownDamage ||
+      car.hp !== this.shownHp ||
+      p2Item !== this.shownP2Item ||
+      p2Damage !== this.shownP2Damage ||
+      p2Hp !== this.shownP2Hp;
+    if (nowMs - this.lastTelemetryMs < TELEMETRY_INTERVAL_MS && !urgentChange) {
       return;
     }
     this.lastTelemetryMs = nowMs;
     this.shownCountdown = countdown;
+    this.shownItem = car.heldItem;
+    this.shownDamage = car.damageMask;
+    this.shownHp = car.hp;
+    this.shownP2Item = p2Item;
+    this.shownP2Damage = p2Damage;
+    this.shownP2Hp = p2Hp;
 
     let lapTimeMs = race.timeMs;
     for (const lapMs of lapTimesMs) {
       lapTimeMs -= lapMs;
+    }
+    let p2LapTimeMs = race.timeMs;
+    if (secondCar) {
+      for (const lapMs of secondCar.lapTimesMs) {
+        p2LapTimeMs -= lapMs;
+      }
     }
     store.setTelemetry({
       speedKmh: Math.round(car.speed * 3.6),
@@ -381,6 +528,25 @@ export class GameEngine {
       lapTimeMs,
       place: car.place,
       isWrongWay: car.isWrongWay,
+      heldItem: car.heldItem,
+      isBoosting: car.isBoosting,
+      damageMask: car.damageMask,
+      hp: car.hp,
+      maxHp: car.maxHp,
+      wear: car.wear,
+      ...(secondCar && {
+        p2SpeedKmh: Math.round(secondCar.speed * 3.6),
+        p2IsDrifting: secondCar.isDrifting,
+        p2LapTimeMs,
+        p2Place: secondCar.place,
+        p2IsWrongWay: secondCar.isWrongWay,
+        p2HeldItem: secondCar.heldItem,
+        p2IsBoosting: secondCar.isBoosting,
+        p2DamageMask: secondCar.damageMask,
+        p2Hp: secondCar.hp,
+        p2MaxHp: secondCar.maxHp,
+        p2Wear: secondCar.wear,
+      }),
     });
   }
 

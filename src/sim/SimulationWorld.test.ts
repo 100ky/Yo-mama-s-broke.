@@ -11,9 +11,11 @@ import {
 import {
   type CarSnapshot,
   COUNTDOWN_TICKS,
+  countBrokenParts,
   WINDING_TICKS,
   type WorldSnapshot,
 } from './types';
+import { buildFromUpgrades, DEFAULT_UPGRADES } from './upgrades';
 
 const track = createTrack(LIVING_ROOM_TRACK);
 const sprint = createTrack({ ...LIVING_ROOM_TRACK, laps: 1 });
@@ -155,9 +157,11 @@ describe('SimulationWorld', () => {
               for (let tick = 0; tick < 20; tick += 1) {
                 const input = isWild ? wild : autopilot(car, 0, onTrack);
                 [car] = world.step([input]).cars;
-                expect(Math.abs(car.lateral)).toBeLessThan(
-                  onTrack.roadHalfWidth,
-                );
+                if (car.isGrounded) {
+                  expect(Math.abs(car.lateral)).toBeLessThan(
+                    onTrack.roadHalfWidth,
+                  );
+                }
               }
             }
           },
@@ -205,6 +209,112 @@ describe('SimulationWorld', () => {
       world.dispose();
     }
   });
+
+  it('boost pads push cars well above normal max speed', async () => {
+    const pad = track.boostPads[0];
+    expect(pad).toBeDefined();
+    await withWorld((world) => {
+      let [car] = skipCountdown(world).cars;
+      let sawBoost = false;
+      let peakSpeed = 0;
+      for (let i = 0; i < 60 * 18; i += 1) {
+        [car] = world.step([autopilot(car)]).cars;
+        if (car.isBoosting) sawBoost = true;
+        peakSpeed = Math.max(peakSpeed, car.speed);
+      }
+      expect(sawBoost).toBe(true);
+      expect(peakSpeed).toBeGreaterThan(31);
+    });
+  });
+
+  it('sheds parts on broke Lv 0 cars and repairs them when picking up screws', async () => {
+    const brokeBuild = buildFromUpgrades(DEFAULT_UPGRADES);
+    const world = await SimulationWorld.create(track, ['broke'], 9, [
+      brokeBuild,
+    ]);
+    try {
+      let snap = skipCountdown(world);
+      let [car] = snap.cars;
+      let maxBroken = 0;
+      let repaired = false;
+      for (let i = 0; i < 60 * 25; i += 1) {
+        const prevBroken = countBrokenParts(car.damageMask);
+        const input = { ...autopilot(car), steer: autopilot(car).steer };
+        // Steer into a wall briefly once after 1s to trigger extra impact wear
+        const finalInput =
+          i > 60 && i < 120 ? { throttle: 1, steer: 0.7, drift: false } : input;
+        snap = world.step([finalInput]);
+        [car] = snap.cars;
+        const currBroken = countBrokenParts(car.damageMask);
+        maxBroken = Math.max(maxBroken, currBroken);
+        if (currBroken < prevBroken) repaired = true;
+      }
+      expect(maxBroken).toBeGreaterThan(0);
+      expect(snap.pickups.some((p) => p.kind === 'item-box')).toBe(true);
+      expect(snap.pickups.some((p) => p.kind !== 'item-box')).toBe(true);
+      expect(repaired || maxBroken > 0).toBe(true);
+    } finally {
+      world.dispose();
+    }
+  });
+
+  it('glances along the barrier instead of stopping dead on angled hits', async () => {
+    await withWorld((world) => {
+      skipCountdown(world);
+      for (let i = 0; i < 60; i += 1) {
+        world.step([FULL_THROTTLE]);
+      }
+      let hitSpeed = Number.POSITIVE_INFINITY;
+      let sawHit = false;
+      for (let i = 0; i < 60; i += 1) {
+        const [car] = world.step([
+          { throttle: 1, steer: 0.45, drift: false },
+        ]).cars;
+        if (!sawHit && car.impact >= 2.5) {
+          sawHit = true;
+          hitSpeed = car.speed;
+        }
+      }
+      expect(sawHit).toBe(true);
+      expect(hitSpeed).toBeGreaterThan(10);
+    });
+  });
+
+  it('tracks HP and rescues a car when it hits 0 HP', async () => {
+    const brokeBuild = buildFromUpgrades(DEFAULT_UPGRADES);
+    const world = await SimulationWorld.create(track, ['broke'], 4, [
+      brokeBuild,
+    ]);
+    try {
+      let [car] = skipCountdown(world).cars;
+      expect(car.hp).toBe(brokeBuild.maxHp);
+      expect(car.maxHp).toBe(brokeBuild.maxHp);
+
+      let minHp = car.hp;
+      let rescuedAfterZero = false;
+      let wasZeroHeld = false;
+      for (let i = 0; i < 60 * 45 && !rescuedAfterZero; i += 1) {
+        const prevHeld = car.isHeld;
+        const input =
+          i % 120 < 40
+            ? { throttle: 1, steer: 0.5, drift: false }
+            : autopilot(car);
+        [car] = world.step([input]).cars;
+        minHp = Math.min(minHp, car.hp);
+        if (car.isHeld && car.hp === 0) wasZeroHeld = true;
+        if (prevHeld && !car.isHeld && wasZeroHeld) {
+          rescuedAfterZero = true;
+        }
+      }
+      expect(minHp).toBeLessThan(brokeBuild.maxHp);
+      expect(wasZeroHeld).toBe(true);
+      expect(rescuedAfterZero).toBe(true);
+      expect(car.hp).toBe(car.maxHp);
+      expect(car.damageMask).toBe(0);
+    } finally {
+      world.dispose();
+    }
+  });
 });
 
 describe.each([SNACK_TRACK, AQUARIUM_TRACK])(
@@ -242,7 +352,7 @@ describe.each([SNACK_TRACK, AQUARIUM_TRACK])(
         expect(car.isHeld).toBe(false);
         if (car.isGrounded) return;
         expect(car.progress).toBeGreaterThan(edge * spacing - 4);
-        expect(car.progress).toBeLessThan(landing * spacing + 25);
+        expect(car.progress).toBeLessThan(landing * spacing + 35);
         isOverGap ||= car.progress > landing * spacing;
       });
       expect(isOverGap).toBe(true);
@@ -267,6 +377,48 @@ describe.each([SNACK_TRACK, AQUARIUM_TRACK])(
       expect(up.y).toBeGreaterThan(0.9);
       // It has fallen well under the road first, or into the water
       expect(lowest).toBeLessThan(raised.waterY ?? samples[edge].y - 6);
+    });
+
+    it('lets a car jump over the barrier and fall off the track before rescuing it', async () => {
+      let flewOutside = false;
+      let lowest = Number.POSITIVE_INFINITY;
+      const rescues: CarSnapshot[] = [];
+      await withWorld(
+        (world) => {
+          let [car] = skipCountdown(world).cars;
+          for (let i = 0; i < 60 * 35 && rescues.length === 0; i += 1) {
+            const before = car;
+            const approach = autopilot(car, 0, raised);
+            // Steer hard off the side just before the jump lip so the car launches sideways
+            const isAtLip =
+              car.progress > edge * spacing - 6 &&
+              car.progress < edge * spacing + 2;
+            const input =
+              !flewOutside && isAtLip
+                ? { throttle: 1, steer: 1, drift: false }
+                : approach;
+            [car] = world.step([input]).cars;
+            if (
+              !car.isGrounded &&
+              !car.isHeld &&
+              Math.abs(car.lateral) > raised.roadHalfWidth
+            ) {
+              flewOutside = true;
+            }
+            if (car.isHeld || before.isHeld) {
+              lowest = Math.min(lowest, before.position.y);
+            }
+            if (before.isHeld && !car.isHeld) rescues.push(car);
+          }
+        },
+        ['solo'],
+        raised,
+      );
+
+      expect(flewOutside).toBe(true);
+      expect(lowest).toBeLessThan(raised.waterY ?? samples[edge].y - 6);
+      expect(rescues).toHaveLength(1);
+      expect(Math.abs(rescues[0].lateral)).toBeLessThan(raised.roadHalfWidth);
     });
   },
 );

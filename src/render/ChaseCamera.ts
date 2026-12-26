@@ -14,6 +14,8 @@ const LOOK_AHEAD = 2.5;
 const LOOK_ABOVE = 1;
 /** Half of the height of the picture at the distance of 1 m. */
 const HALF_VIEW = Math.tan(THREE.MathUtils.degToRad(31));
+const BASE_FOV = THREE.MathUtils.radToDeg(2 * Math.atan(HALF_VIEW));
+const BOOST_FOV_KICK = 6;
 
 /** Point above the centreline, measured from the start line [m]. */
 interface StartPoint {
@@ -89,8 +91,13 @@ export class ChaseCamera {
     return this.tourTime < PORTRAIT_SECONDS;
   }
 
-  follow(car: CarVisualRig, dt: number): void {
+  follow(car: CarVisualRig, dt: number, isBoosting = false): void {
     this.fillScreen();
+    const targetFov = BASE_FOV + (isBoosting ? BOOST_FOV_KICK : 0);
+    if (Math.abs(this.camera.fov - targetFov) > 0.05) {
+      this.camera.fov += (targetFov - this.camera.fov) * approach(8, dt);
+      this.camera.updateProjectionMatrix();
+    }
     const { position } = car.root;
     const pitch = Math.asin(car.forward.y);
     this.pitch +=

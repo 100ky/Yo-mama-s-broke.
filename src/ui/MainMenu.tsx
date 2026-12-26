@@ -5,17 +5,39 @@ import {
   type SubmitEvent,
   useEffect,
   useRef,
+  useState,
 } from 'react';
-import { TOYS } from '../sim/racers';
+import { TOYS, type ToyKind } from '../sim/racers';
 import { TRACKS } from '../sim/tracks';
-import { getPlayerToy, useGameStore } from '../store/gameStore';
+import { getWealthStatus } from '../sim/upgrades';
+import {
+  getPlayerToy,
+  getSecondPlayerToy,
+  useGameStore,
+} from '../store/gameStore';
 import { LEAFLET_SHARE } from '../store/menuLayout';
 import { formatTime } from './formatTime';
+import { GarageModal } from './GarageModal';
+import { KeySettingsModal } from './KeySettingsModal';
 import { ToyPicture } from './ToyPicture';
 import { TrackPlan } from './TrackPlan';
 
 interface MainMenuProps {
   onStart: () => void;
+}
+
+function nextFreeToy(
+  current: ToyKind,
+  blocked: ToyKind,
+  step: 1 | -1,
+): ToyKind {
+  const index = TOYS.findIndex(({ kind }) => kind === current);
+  for (let offset = 1; offset <= TOYS.length; offset += 1) {
+    const candidate =
+      TOYS[(index + offset * step + TOYS.length) % TOYS.length].kind;
+    if (candidate !== blocked) return candidate;
+  }
+  return current;
 }
 
 /**
@@ -24,23 +46,77 @@ interface MainMenuProps {
  */
 export function MainMenu({ onStart }: MainMenuProps) {
   const isOpen = useGameStore((s) => s.phase === 'menu');
+  const playerCount = useGameStore((s) => s.playerCount);
   const pickedToy = useGameStore(getPlayerToy);
+  const secondToy = useGameStore(getSecondPlayerToy);
   const pickedTrack = useGameStore((s) => s.track);
   const bestLapsMs = useGameStore((s) => s.bestLapsMs);
+  const keyBindings = useGameStore((s) => s.keyBindings);
+  const money = useGameStore((s) => s.money);
+  const upgrades = useGameStore((s) => s.upgrades);
+  const setPlayerCount = useGameStore((s) => s.setPlayerCount);
   const pickToy = useGameStore((s) => s.pickToy);
+  const pickSecondToy = useGameStore((s) => s.pickSecondToy);
   const pickTrack = useGameStore((s) => s.pickTrack);
   const formRef = useRef<HTMLFormElement | null>(null);
+  const [isKeysOpen, setIsKeysOpen] = useState(false);
+  const [isGarageOpen, setIsGarageOpen] = useState(false);
+  const [activePicker, setActivePicker] = useState<1 | 2>(1);
+  const isModalOpen = isKeysOpen || isGarageOpen;
+  const wealth = getWealthStatus(upgrades);
 
   // Arrows pick and Enter starts the race right away
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      setIsKeysOpen(false);
+      setIsGarageOpen(false);
+      return;
+    }
     formRef.current
       ?.querySelector<HTMLInputElement>(':checked')
       ?.focus({ preventScroll: true });
   }, [isOpen]);
 
+  // In 2-player mode both players can cycle their toys with their own left/right keys
+  useEffect(() => {
+    if (!isOpen || isModalOpen || playerCount !== 2) return;
+    const handleKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.repeat) return;
+      const [p1, p2] = keyBindings;
+      if (event.code === p1.left) {
+        event.preventDefault();
+        pickToy(nextFreeToy(pickedToy, secondToy, -1));
+        setActivePicker(1);
+      } else if (event.code === p1.right) {
+        event.preventDefault();
+        pickToy(nextFreeToy(pickedToy, secondToy, 1));
+        setActivePicker(1);
+      } else if (event.code === p2.left) {
+        event.preventDefault();
+        pickSecondToy(nextFreeToy(secondToy, pickedToy, -1));
+        setActivePicker(2);
+      } else if (event.code === p2.right) {
+        event.preventDefault();
+        pickSecondToy(nextFreeToy(secondToy, pickedToy, 1));
+        setActivePicker(2);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [
+    isOpen,
+    isModalOpen,
+    playerCount,
+    keyBindings,
+    pickedToy,
+    secondToy,
+    pickToy,
+    pickSecondToy,
+  ]);
+
   /** Up and down lead to the other row; left and right pick something in it. */
   const handleKeyDown = (event: KeyboardEvent<HTMLFormElement>) => {
+    if (isModalOpen) return;
     if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
     event.preventDefault();
     for (const input of event.currentTarget.querySelectorAll<HTMLInputElement>(
@@ -53,74 +129,213 @@ export function MainMenu({ onStart }: MainMenuProps) {
     }
   };
 
+  const handleToyPick = (kind: ToyKind) => {
+    if (playerCount === 1) {
+      pickToy(kind);
+      return;
+    }
+    if (kind === pickedToy) {
+      setActivePicker(1);
+      pickToy(kind);
+      return;
+    }
+    if (kind === secondToy) {
+      setActivePicker(2);
+      pickSecondToy(kind);
+      return;
+    }
+    if (activePicker === 2) {
+      pickSecondToy(kind);
+    } else {
+      pickToy(kind);
+    }
+  };
+
   const handleSubmit = (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (isModalOpen) return;
     onStart();
   };
 
   return (
-    <form
-      ref={formRef}
-      onKeyDown={handleKeyDown}
-      onSubmit={handleSubmit}
-      inert={!isOpen}
-      data-open={isOpen}
-      style={{ '--share': `${LEAFLET_SHARE * 100}%` } as CSSProperties}
-      className="leaflet text-ink"
-    >
-      <header className="relative flex items-center justify-between roomy:items-start">
-        <h1 className="misprint font-toy text-[3.75em] leading-none whitespace-nowrap roomy:text-[5.7em] roomy:leading-[0.95]">
-          Yo Mama's <br className="hidden roomy:block" />
-          Broke
-        </h1>
-        <p className="absolute right-0 bottom-[0.35em] hidden font-toy text-[2em] leading-tight roomy:block">
-          Závody hraček <br />
-          po celém bytě
-        </p>
-        <MuteButton />
-      </header>
-
-      <fieldset className="grid max-h-[17em] min-h-0 flex-10 grid-cols-4 gap-[0.9em]">
-        <legend className="sr-only">Hračka</legend>
-        {TOYS.map(({ kind, name, note }) => (
-          <Offer
-            key={kind}
-            group="toy"
-            name={name}
-            note={note}
-            isPicked={kind === pickedToy}
-            onPick={() => pickToy(kind)}
-          >
-            <ToyPicture toy={kind} />
-          </Offer>
-        ))}
-      </fieldset>
-
-      <fieldset className="grid max-h-[17em] min-h-0 flex-11 grid-cols-3 gap-[0.9em]">
-        <legend className="sr-only">Trať</legend>
-        {TRACKS.map((track) => (
-          <Offer
-            key={track.id}
-            group="track"
-            name={track.name}
-            note={track.note}
-            recordMs={bestLapsMs[track.id]}
-            isPicked={track === pickedTrack}
-            onPick={() => pickTrack(track)}
-          >
-            <TrackPlan track={track} />
-          </Offer>
-        ))}
-      </fieldset>
-
-      <button
-        type="submit"
-        className="group ticket flex h-[5.6em] min-h-12 shrink-0 cursor-pointer items-center justify-center gap-[1.2em] bg-ink text-sun outline-sun hover:bg-ink-light focus-visible:-outline-offset-[0.7em] focus-visible:outline-[0.2em] focus-visible:outline-dashed active:bg-ink-light"
+    <>
+      <form
+        ref={formRef}
+        onKeyDown={handleKeyDown}
+        onSubmit={handleSubmit}
+        inert={!isOpen || isModalOpen}
+        data-open={isOpen}
+        style={{ '--share': `${LEAFLET_SHARE * 100}%` } as CSSProperties}
+        className="leaflet text-ink"
       >
-        <WindUpKeyIcon />
-        <span className="font-toy text-[3.1em] leading-none">Start</span>
-      </button>
-    </form>
+        <header className="flex items-start justify-between gap-[0.8em]">
+          <h1 className="misprint shrink-0 font-toy text-[3.4em] leading-none whitespace-nowrap roomy:text-[4.8em] roomy:leading-[0.95]">
+            Yo Mama's <br className="hidden roomy:block" />
+            Broke
+          </h1>
+          <div className="flex min-w-0 flex-col items-end gap-[0.35em]">
+            <div className="flex items-center gap-[0.55em]">
+              <button
+                type="button"
+                onClick={() => setIsGarageOpen(true)}
+                className="flex shrink-0 cursor-pointer items-center gap-[0.45em] rounded-[0.5em] border-[0.16em] border-ink bg-white px-[0.75em] py-[0.3em] font-sans text-[1em] font-bold whitespace-nowrap text-ink shadow-sm hover:bg-ink-pale/50"
+              >
+                <span className="tabular-nums">{money} Kč</span>
+                <span className="rounded-[0.3em] bg-ink px-[0.45em] py-[0.12em] text-[0.88em] text-sun">
+                  Dílna
+                </span>
+              </button>
+              <MuteButton />
+            </div>
+            <p className="hidden text-right font-sans text-[1.05em] leading-tight font-bold text-ink-light roomy:block">
+              {wealth.title}
+            </p>
+            <p className="hidden text-right font-toy text-[1.55em] leading-tight roomy:block">
+              Závody hraček po celém bytě
+            </p>
+          </div>
+        </header>
+
+        <fieldset className="grid max-h-[17em] min-h-0 flex-10 grid-cols-4 gap-[0.9em]">
+          <legend className="sr-only">Hračka</legend>
+          {TOYS.map(({ kind, name, note }) => {
+            const isP1 = kind === pickedToy;
+            const isP2 = playerCount === 2 && kind === secondToy;
+            return (
+              <Offer
+                key={kind}
+                group="toy"
+                name={name}
+                note={note}
+                isPicked={isP1}
+                isSecondPicked={isP2}
+                playerLabel={
+                  playerCount === 2
+                    ? isP1
+                      ? '1. hráč'
+                      : isP2
+                        ? '2. hráč'
+                        : undefined
+                    : undefined
+                }
+                onPick={() => handleToyPick(kind)}
+              >
+                <ToyPicture toy={kind} />
+              </Offer>
+            );
+          })}
+        </fieldset>
+
+        <fieldset className="grid max-h-[17em] min-h-0 flex-11 grid-cols-3 gap-[0.9em]">
+          <legend className="sr-only">Trať</legend>
+          {TRACKS.map((track) => (
+            <Offer
+              key={track.id}
+              group="track"
+              name={track.name}
+              note={track.note}
+              recordMs={bestLapsMs[track.id]}
+              isPicked={track === pickedTrack}
+              onPick={() => pickTrack(track)}
+            >
+              <TrackPlan track={track} />
+            </Offer>
+          ))}
+        </fieldset>
+
+        <div className="flex shrink-0 items-stretch gap-[0.9em]">
+          <div className="flex shrink-0 flex-col justify-between gap-[0.45em] pointer-coarse:hidden">
+            <div className="flex overflow-hidden rounded-[0.45em] border-[0.16em] border-ink bg-white font-sans text-[1.05em] font-bold">
+              <button
+                type="button"
+                aria-pressed={playerCount === 1}
+                onClick={() => {
+                  setPlayerCount(1);
+                  setActivePicker(1);
+                }}
+                className={`cursor-pointer px-[0.85em] py-[0.35em] transition-colors ${
+                  playerCount === 1
+                    ? 'bg-ink text-sun'
+                    : 'text-ink hover:bg-ink-pale/50'
+                }`}
+              >
+                1 hráč
+              </button>
+              <button
+                type="button"
+                aria-pressed={playerCount === 2}
+                onClick={() => {
+                  setPlayerCount(2);
+                  setActivePicker(2);
+                }}
+                className={`cursor-pointer px-[0.85em] py-[0.35em] transition-colors ${
+                  playerCount === 2
+                    ? 'bg-ink text-sun'
+                    : 'text-ink hover:bg-ink-pale/50'
+                }`}
+              >
+                2 hráči
+              </button>
+            </div>
+
+            <div className="flex gap-[0.45em]">
+              {playerCount === 2 && (
+                <div className="flex overflow-hidden rounded-[0.45em] border-[0.16em] border-ink bg-white font-sans text-[0.9em] font-bold">
+                  <button
+                    type="button"
+                    aria-pressed={activePicker === 1}
+                    onClick={() => setActivePicker(1)}
+                    className={`cursor-pointer px-[0.55em] py-[0.25em] ${
+                      activePicker === 1
+                        ? 'bg-crayon text-white'
+                        : 'text-crayon'
+                    }`}
+                  >
+                    1P
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={activePicker === 2}
+                    onClick={() => setActivePicker(2)}
+                    className={`cursor-pointer px-[0.55em] py-[0.25em] ${
+                      activePicker === 2
+                        ? 'bg-blue-700 text-white'
+                        : 'text-blue-700'
+                    }`}
+                  >
+                    2P
+                  </button>
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={() => setIsKeysOpen(true)}
+                className="flex-1 cursor-pointer rounded-[0.45em] border-[0.16em] border-ink bg-white px-[0.85em] py-[0.25em] font-sans text-[1em] font-bold text-ink hover:bg-ink-pale/50"
+              >
+                Klávesy
+              </button>
+            </div>
+          </div>
+
+          <button
+            type="submit"
+            className="group ticket flex h-[5.6em] min-h-12 flex-1 cursor-pointer items-center justify-center gap-[1.2em] bg-ink text-sun outline-sun hover:bg-ink-light focus-visible:-outline-offset-[0.7em] focus-visible:outline-[0.2em] focus-visible:outline-dashed active:bg-ink-light"
+          >
+            <WindUpKeyIcon />
+            <span className="font-toy text-[3.1em] leading-none">Start</span>
+          </button>
+        </div>
+      </form>
+
+      <KeySettingsModal
+        isOpen={isOpen && isKeysOpen}
+        onClose={() => setIsKeysOpen(false)}
+      />
+      <GarageModal
+        isOpen={isOpen && isGarageOpen}
+        onClose={() => setIsGarageOpen(false)}
+      />
+    </>
   );
 }
 
@@ -130,6 +345,8 @@ interface OfferProps {
   note: string;
   recordMs?: number;
   isPicked: boolean;
+  isSecondPicked?: boolean;
+  playerLabel?: string;
   onPick: () => void;
   children: ReactNode;
 }
@@ -141,6 +358,8 @@ function Offer({
   note,
   recordMs,
   isPicked,
+  isSecondPicked = false,
+  playerLabel,
   onPick,
   children,
 }: OfferProps) {
@@ -150,6 +369,9 @@ function Offer({
         type="radio"
         name={group}
         checked={isPicked}
+        onClick={() => {
+          if (isPicked) onPick();
+        }}
         onChange={onPick}
         className="peer sr-only"
       />
@@ -161,7 +383,17 @@ function Offer({
         {note}
       </span>
       {recordMs !== undefined && <RecordTag ms={recordMs} />}
+      {playerLabel && (
+        <span
+          className={`absolute -top-[0.85em] left-[0.2em] z-20 rounded-[0.35em] px-[0.55em] py-[0.2em] font-sans text-[0.95em] leading-none font-bold text-white shadow-md ${
+            isSecondPicked ? 'bg-blue-700' : 'bg-crayon'
+          }`}
+        >
+          {playerLabel}
+        </span>
+      )}
       {isPicked && <CrayonRing />}
+      {isSecondPicked && <CrayonRing color="blue" />}
     </label>
   );
 }
@@ -188,7 +420,7 @@ function RecordTag({ ms }: { ms: number }) {
 }
 
 /** Drawn around the picked thing by a child. */
-function CrayonRing() {
+function CrayonRing({ color = 'red' }: { color?: 'red' | 'blue' }) {
   return (
     <svg
       viewBox="0 0 200 130"
@@ -199,7 +431,9 @@ function CrayonRing() {
       <path
         d="M52 11C94 2 170 0 188 20C202 40 199 98 184 114C168 129 38 130 17 117C-1 103 1 34 15 19C30 5 84 5 126 12"
         pathLength={1}
-        className="crayon-ring fill-none stroke-crayon/90 stroke-[0.42em]"
+        className={`crayon-ring fill-none stroke-[0.42em] ${
+          color === 'blue' ? 'stroke-blue-700/90' : 'stroke-crayon/90'
+        }`}
         vectorEffect="non-scaling-stroke"
         strokeLinecap="round"
       />

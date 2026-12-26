@@ -96,6 +96,7 @@ export class TrackBuilder {
     this.addKerbs(paint);
     this.addStartLine(paint);
     this.addJumpArrows(paint);
+    this.addBoostPadArrows(paint);
     this.addMesh('track_paint', paint.build(), paintMat);
 
     const blocks = new SceneryBatch();
@@ -273,6 +274,48 @@ export class TrackBuilder {
         }
       }
     });
+  }
+
+  /** Chevrons painted on non-jump boost pads (jump pads already draw them). */
+  private addBoostPadArrows(batch: SceneryBatch): void {
+    const { samples, spacing, boostPads } = this.track;
+    const count = samples.length;
+    const at = (index: number) => samples[(index + count) % count];
+    for (const pad of boostPads) {
+      if (pad.isJumpPad) continue;
+      const startIndex = Math.floor(pad.distance / spacing);
+      const steps = Math.max(2, Math.floor(pad.length / spacing));
+      for (let step = 0; step + 1 < steps; step += 2) {
+        const back = at(startIndex + step);
+        const front = at(startIndex + step + 1);
+        const prev = at(startIndex + step - 1);
+        const half = pad.halfWidth;
+        for (const side of [-1, 1]) {
+          const inner = [
+            place(back, pad.lateral, PAINT_Y * 2),
+            place(front, pad.lateral, PAINT_Y * 2),
+          ];
+          const outer = [
+            mix(
+              place(back, pad.lateral + side * half, PAINT_Y * 2),
+              place(prev, pad.lateral + side * half, PAINT_Y * 2),
+              0.7,
+            ),
+            mix(
+              place(front, pad.lateral + side * half, PAINT_Y * 2),
+              place(back, pad.lateral + side * half, PAINT_Y * 2),
+              0.7,
+            ),
+          ];
+          batch.addQuad(
+            side < 0
+              ? [outer[0], inner[0], inner[1], outer[1]]
+              : [inner[0], outer[0], outer[1], inner[1]],
+            step % 4 === 0 ? ARROW : RED,
+          );
+        }
+      }
+    }
   }
 
   /** Sides and the bottom of the track where it is up in the air. */

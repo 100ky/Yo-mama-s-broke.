@@ -1,7 +1,8 @@
 import type { RacerDefinition, ToyKind } from '../sim/racers';
 import {
   type CarSnapshot,
-  PLAYER_CAR_ID,
+  countBrokenParts,
+  type ItemKind,
   type WorldSnapshot,
 } from '../sim/types';
 import type { SoundName } from './toySounds';
@@ -72,7 +73,7 @@ export class RaceMixer {
   /** Everything that got hit, landed or was picked up in the last tick. */
   readonly hits: PlayedSound[] = [];
   private readonly toys: readonly ToyKind[];
-  private readonly playerIndex: number;
+  private readonly playerIndices: readonly number[];
   /** One per car, in the order of snapshot.cars. */
   private readonly driving: readonly PlayedSound[];
   private readonly skid: PlayedSound;
@@ -83,6 +84,10 @@ export class RaceMixer {
   private readonly flights: number[];
   private readonly wereHeld: boolean[];
   private readonly wereWet: boolean[];
+  private readonly wereBoosting: boolean[];
+  private readonly wereStunned: boolean[];
+  private readonly lastDamage: number[];
+  private readonly lastItems: (ItemKind | null)[];
   private waterY = Number.NEGATIVE_INFINITY;
   private presence = 0;
 
@@ -94,7 +99,7 @@ export class RaceMixer {
       pan: 0,
     });
     this.toys = racers.map(({ toy }) => toy);
-    this.playerIndex = racers.findIndex(({ id }) => id === PLAYER_CAR_ID);
+    this.playerIndices = racers.flatMap(({ bot }, i) => (bot ? [] : [i]));
     this.driving = this.toys.map((toy) => createLoop(DRIVING_SOUNDS[toy]));
     this.skid = createLoop('skid');
     this.scrape = createLoop('scrape');
@@ -104,6 +109,10 @@ export class RaceMixer {
     this.flights = racers.map(() => 0);
     this.wereHeld = racers.map(() => false);
     this.wereWet = racers.map(() => false);
+    this.wereBoosting = racers.map(() => false);
+    this.wereStunned = racers.map(() => false);
+    this.lastDamage = racers.map(() => 0);
+    this.lastItems = racers.map(() => null);
   }
 
   /** Silence before a new race, on a track with water of the given height. */
@@ -118,39 +127,109 @@ export class RaceMixer {
     this.flights.fill(0);
     this.wereHeld.fill(false);
     this.wereWet.fill(false);
+    this.wereBoosting.fill(false);
+    this.wereStunned.fill(false);
+    this.lastDamage.fill(0);
+    this.lastItems.fill(null);
   }
 
   /** Goes on after the finish, but only to let the race fade out. */
   update({ race, cars }: WorldSnapshot, isRacing: boolean): void {
-    const player = cars[this.playerIndex];
     this.presence += ((isRacing ? 1 : 0) - this.presence) * FADE;
 
     for (let i = 0; i < cars.length; i += 1) {
-      const isPlayer = i === this.playerIndex;
+      const listener = this.nearestListener(cars[i], cars);
+      const isPlayer = this.playerIndices.includes(i);
       const pace = cars[i].speed / DRAWN_SPEED;
       const idle = isPlayer && race.countdownTicks === 0 ? IDLE_VOLUME : 0;
       this.follow(
         this.driving[i],
         (idle + (1 - idle) * Math.min(1, pace)) *
-          this.getLoudness(cars[i], player),
+          this.getLoudness(cars[i], listener),
         0.4 + 0.6 * pace,
-        this.getPan(cars[i], player),
+        this.getPan(cars[i], listener),
       );
     }
 
-    const pace = player.speed / DRAWN_SPEED;
-    const rate = 0.8 + 0.2 * pace;
-    const isScraping = player.impact > 0 && player.impact < MIN_HIT;
-    const skidVolume = player.isDrifting ? Math.min(1, pace) : 0;
-    const scrapeVolume = isScraping ? Math.min(1, 2 * pace) : 0;
+    let skidVolume = 0;
+    let scrapeVolume = 0;
+    let effectPace = 0;
+    for (const playerIndex of this.playerIndices) {
+      const player = cars[playerIndex];
+      const pace = player.speed / DRAWN_SPEED;
+      const isScraping = player.impact > 0 && player.impact < MIN_HIT;
+      if (player.isDrifting)
+        skidVolume = Math.max(skidVolume, Math.min(1, pace));
+      if (isScraping)
+        scrapeVolume = Math.max(scrapeVolume, Math.min(1, 2 * pace));
+      effectPace = Math.max(effectPace, pace);
+    }
+    const rate = 0.8 + 0.2 * effectPace;
     this.follow(this.skid, skidVolume, rate, 0);
     this.follow(this.scrape, scrapeVolume, rate, 0);
 
     this.hits.length = 0;
     if (isRacing) {
-      this.collectFlights(cars, player, race.countdownTicks > 0);
-      this.collectHits(cars, player);
+      this.collectFlights(cars, race.countdownTicks > 0);
+      this.collectHits(cars);
+      this.collectEvents(cars);
     }
+  }
+
+  private collectEvents(cars: readonly CarSnapshot[]): void {
+    for (let i = 0; i < cars.length; i += 1) {
+      const car = cars[i];
+      const listener = this.nearestListener(car, cars);
+      const loudness = this.getLoudness(car, listener);
+      const pan = this.getPan(car, listener);
+
+      if (car.isBoosting && !this.wereBoosting[i]) {
+        this.hits.push({ sound: 'boost', volume: loudness, rate: 1, pan });
+      }
+      if (car.isStunned && !this.wereStunned[i]) {
+        this.hits.push({ sound: 'spinOut', volume: loudness, rate: 1, pan });
+      }
+
+      const prevBroken = countBrokenParts(this.lastDamage[i]);
+      const currBroken = countBrokenParts(car.damageMask);
+      if (currBroken > prevBroken) {
+        this.hits.push({ sound: 'partOff', volume: loudness, rate: 1, pan });
+      } else if (currBroken < prevBroken) {
+        this.hits.push({ sound: 'repair', volume: loudness, rate: 1, pan });
+      }
+
+      const prevItem = this.lastItems[i];
+      if (prevItem === null && car.heldItem !== null) {
+        if (this.playerIndices.includes(i)) {
+          this.hits.push({ sound: 'pickup', volume: 1, rate: 1, pan: 0 });
+        }
+      } else if (prevItem !== null && car.heldItem === null && !car.isStunned) {
+        this.hits.push({ sound: 'shoot', volume: loudness, rate: 1, pan });
+      }
+
+      this.wereBoosting[i] = car.isBoosting;
+      this.wereStunned[i] = car.isStunned;
+      this.lastDamage[i] = car.damageMask;
+      this.lastItems[i] = car.heldItem;
+    }
+  }
+
+  /** Nearest human player car, used as the stereo listener. */
+  private nearestListener(
+    car: CarSnapshot,
+    cars: readonly CarSnapshot[],
+  ): CarSnapshot {
+    let best = cars[this.playerIndices[0]];
+    let bestDistance = distanceBetween(car, best);
+    for (let i = 1; i < this.playerIndices.length; i += 1) {
+      const candidate = cars[this.playerIndices[i]];
+      const distance = distanceBetween(car, candidate);
+      if (distance < bestDistance) {
+        best = candidate;
+        bestDistance = distance;
+      }
+    }
+    return best;
   }
 
   /** Jumps in volume or pitch would click. */
@@ -180,7 +259,6 @@ export class RaceMixer {
   /** Jumps, and hands that put the toys on the grid or save them from a fall. */
   private collectFlights(
     cars: readonly CarSnapshot[],
-    player: CarSnapshot,
     isOnGrid: boolean,
   ): void {
     for (let i = 0; i < cars.length; i += 1) {
@@ -193,8 +271,9 @@ export class RaceMixer {
       this.wereWet[i] = isWet;
       this.flights[i] = isHeld || isGrounded ? 0 : flight + 1;
 
-      const loudness = this.getLoudness(cars[i], player);
-      const pan = this.getPan(cars[i], player);
+      const listener = this.nearestListener(cars[i], cars);
+      const loudness = this.getLoudness(cars[i], listener);
+      const pan = this.getPan(cars[i], listener);
       if (wasHeld && !isHeld) {
         const volume = PUT_DOWN_VOLUME * loudness;
         this.hits.push({ sound: 'knock', volume, rate: 1.25, pan });
@@ -224,7 +303,7 @@ export class RaceMixer {
     this.voicePauses[index] = VOICE_PAUSE;
   }
 
-  private collectHits(cars: readonly CarSnapshot[], player: CarSnapshot): void {
+  private collectHits(cars: readonly CarSnapshot[]): void {
     for (let i = 0; i < cars.length; i += 1) {
       this.hitPauses[i] -= 1;
       this.voicePauses[i] -= 1;
@@ -240,9 +319,10 @@ export class RaceMixer {
           candidate.impact > 0 &&
           distanceBetween(candidate, car) < TOUCHING_DISTANCE,
       );
+      const listener = this.nearestListener(car, cars);
       const strength = Math.min(1, car.impact / HARD_HIT) ** 0.6;
-      const volume = strength * this.getLoudness(car, player);
-      const pan = this.getPan(car, player);
+      const volume = strength * this.getLoudness(car, listener);
+      const pan = this.getPan(car, listener);
       this.hits.push({
         sound: other === -1 ? 'knock' : 'clank',
         volume,
@@ -254,8 +334,10 @@ export class RaceMixer {
 
       this.hitPauses[other] = HIT_PAUSE;
       if (car.impact < MIN_RUDE_HIT) continue;
-      if (i !== this.playerIndex && other !== this.playerIndex) continue;
-      this.callOut(i === this.playerIndex ? other : i, 1, pan);
+      const iIsPlayer = this.playerIndices.includes(i);
+      const otherIsPlayer = this.playerIndices.includes(other);
+      if (!iIsPlayer && !otherIsPlayer) continue;
+      this.callOut(iIsPlayer ? other : i, 1, pan);
     }
   }
 }

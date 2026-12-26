@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { DEFAULT_KEY_BINDINGS } from '../input/keyBindings';
 import {
   exportSaveCode,
   importSaveCode,
@@ -13,7 +14,12 @@ const SAVE: SaveData = {
   bestLapsMs: { snack: 15_000, aquarium: 17_500 },
   muted: true,
   toy: 'duck',
+  toy2: 'robot',
   trackId: 'aquarium',
+  playerCount: 2,
+  keyBindings: DEFAULT_KEY_BINDINGS,
+  money: 195,
+  upgrades: { sturdy: 2, spring: 1, wheels: 0 },
 };
 
 describe('saved game', () => {
@@ -65,6 +71,21 @@ describe('saved game', () => {
   ])('survives a damaged save: %s', (damaged) => {
     stored = damaged;
     expect(loadSave()).toEqual(NOTHING);
+  });
+
+  it('ignores malformed keyBindings while keeping the rest of the save', () => {
+    stored = JSON.stringify({
+      version: 2,
+      bestLapsMs: { snack: 15_000 },
+      muted: false,
+      playerCount: 3,
+      keyBindings: [{ gas: 'KeyW' }],
+    });
+    expect(loadSave()).toEqual({
+      version: 2,
+      bestLapsMs: { snack: 15_000 },
+      muted: false,
+    });
   });
 
   it('travels to another device as a code', () => {

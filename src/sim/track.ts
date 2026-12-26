@@ -45,6 +45,19 @@ export interface TrackSample {
   hasRoad: boolean;
 }
 
+export interface BoostPad {
+  /** Centreline distance of the start of the pad [m]. */
+  distance: number;
+  /** Length along the centreline [m]. */
+  length: number;
+  /** Offset from centreline [m]. */
+  lateral: number;
+  /** Half width across the road [m]. */
+  halfWidth: number;
+  /** True when this pad sits on the existing jump run-up chevrons. */
+  isJumpPad: boolean;
+}
+
 export interface Track {
   name: string;
   laps: number;
@@ -56,6 +69,8 @@ export interface Track {
   spacing: number;
   /** Evenly spaced centreline points; samples[0] lies on the start line. */
   samples: readonly TrackSample[];
+  /** Speed-boost pads painted on the road. */
+  boostPads: readonly BoostPad[];
 }
 
 export interface TrackPosition {
@@ -300,6 +315,75 @@ function buildProfile(
   return profile;
 }
 
+function buildBoostPads(
+  samples: readonly TrackSample[],
+  spacing: number,
+  length: number,
+  roadHalfWidth: number,
+): BoostPad[] {
+  const count = samples.length;
+  const pads: BoostPad[] = [];
+
+  for (let i = 0; i < count; i += 1) {
+    if (!samples[i].hasRoad && samples[(i + count - 1) % count].hasRoad) {
+      pads.push({
+        distance: ((i - 7 + count) % count) * spacing,
+        length: 6 * spacing,
+        lateral: 0,
+        halfWidth: roadHalfWidth * 0.75,
+        isJumpPad: true,
+      });
+    }
+  }
+
+  const targetExtras = pads.length === 0 ? 2 : 1;
+  const minPadGap = 95;
+  const padLength = 12;
+  const minStraightSamples = Math.ceil(30 / spacing);
+  const wrapDist = (a: number, b: number) => {
+    const diff = Math.abs(a - b) % length;
+    return Math.min(diff, length - diff);
+  };
+
+  let runStart = -1;
+  for (
+    let i = 0;
+    i <= count && pads.filter((p) => !p.isJumpPad).length < targetExtras;
+    i += 1
+  ) {
+    const sample = i < count ? samples[i] : null;
+    const isStraight = Boolean(sample?.hasRoad && sample.curvature === 0);
+    if (isStraight) {
+      if (runStart === -1) runStart = i;
+      continue;
+    }
+    if (runStart === -1) continue;
+
+    const runLen = i - runStart;
+    if (runLen >= minStraightSamples) {
+      const midDist = ((runStart + i) / 2) * spacing - padLength / 2;
+      const clearOfStart = midDist > 25 && midDist < length - 35;
+      const clearOfPads = pads.every(
+        (pad) =>
+          wrapDist(pad.distance + pad.length / 2, midDist + padLength / 2) >=
+          minPadGap,
+      );
+      if (clearOfStart && clearOfPads) {
+        pads.push({
+          distance: midDist,
+          length: padLength,
+          lateral: 0,
+          halfWidth: roadHalfWidth * 0.55,
+          isJumpPad: false,
+        });
+      }
+    }
+    runStart = -1;
+  }
+
+  return pads;
+}
+
 export function createTrack(definition: TrackDefinition): Track {
   const pieces = buildPieces(definition);
   const length = pieces.reduce((sum, piece) => sum + piece.length, 0);
@@ -337,6 +421,12 @@ export function createTrack(definition: TrackDefinition): Track {
     length,
     spacing,
     samples,
+    boostPads: buildBoostPads(
+      samples,
+      spacing,
+      length,
+      definition.roadHalfWidth,
+    ),
   };
 }
 
@@ -449,8 +539,8 @@ export function buildRoadMesh(track: Track, margin: number): TriangleMesh {
 
 /**
  * Inner faces of the walls on both edges of the road, from `depth` metres under
- * it to `height` metres above. They go on over the gaps and keep cars that fall
- * short from drifting away.
+ * it to `height` metres above. Jump gaps stay open so flying cars can clear
+ * the sides and fall off.
  */
 export function buildWallMeshes(
   track: Track,
@@ -467,7 +557,7 @@ export function buildWallMeshes(
         // Both walls show their front to the road
         return side < 0 ? [top, bottom] : [bottom, top];
       }),
-      () => true,
+      (i) => samples[i].hasRoad,
     ),
   );
 }

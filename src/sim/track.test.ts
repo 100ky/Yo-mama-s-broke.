@@ -155,10 +155,12 @@ describe('road and walls', () => {
     expect(covered / expected).toBeCloseTo(1, 2);
   });
 
-  it('has walls that face the road and go on over the gap', () => {
+  it('has walls alongside the road and leaves jump gaps open', () => {
+    const expectedTriangles =
+      2 * samples.filter(({ hasRoad }) => hasRoad).length;
     for (const wall of buildWallMeshes(track, 2, 1)) {
       const triangles = getTriangles(wall);
-      expect(triangles).toHaveLength(2 * samples.length);
+      expect(triangles).toHaveLength(expectedTriangles);
       for (const { corner, normal } of triangles) {
         const inside = addScaled(corner, normalize(normal), roadHalfWidth);
         const { lateral } = locateOnTrack(track, inside.x, inside.z);

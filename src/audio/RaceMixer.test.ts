@@ -26,6 +26,12 @@ function race(
       isHeld: false,
       impact: 0,
       damageMask: 0,
+      hp: 100,
+      maxHp: 100,
+      heldItem: null,
+      isBoosting: false,
+      isStunned: false,
+      wear: 0,
       progress: 0,
       lateral: 0,
       place: 1,
@@ -33,6 +39,8 @@ function race(
       isWrongWay: false,
       ...changes[i],
     })),
+    pickups: [],
+    hazards: [],
   };
 }
 
@@ -226,5 +234,23 @@ describe('RaceMixer', () => {
     mixer.reset();
     mixer.update(race({}, 180), true);
     expect(level(mixer, 'clockwork').volume).toBe(0);
+  });
+
+  it('plays item, boost, breakage, repair, and spinOut cues on transitions', () => {
+    const mixer = listen(race());
+    mixer.update(
+      race({ [PLAYER]: { isBoosting: true, heldItem: 'marble' } }),
+      true,
+    );
+    expect(names(mixer)).toEqual(['boost', 'pickup']);
+
+    mixer.update(race({ [PLAYER]: { heldItem: null } }), true);
+    expect(names(mixer)).toEqual(['shoot']);
+
+    mixer.update(race({ [PLAYER]: { damageMask: 1, isStunned: true } }), true);
+    expect(names(mixer)).toEqual(['spinOut', 'partOff']);
+
+    mixer.update(race({ [PLAYER]: { damageMask: 0, isStunned: false } }), true);
+    expect(names(mixer)).toEqual(['repair']);
   });
 });
