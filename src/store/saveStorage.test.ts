@@ -12,6 +12,8 @@ const SAVE: SaveData = {
   version: 2,
   bestLapsMs: { snack: 15_000, aquarium: 17_500 },
   muted: true,
+  toy: 'duck',
+  trackId: 'aquarium',
 };
 
 describe('saved game', () => {
@@ -59,6 +61,7 @@ describe('saved game', () => {
     '{"version":7,"bestLapsMs":{"snack":1}}',
     '{"version":2,"bestLapsMs":null}',
     '{"version":2,"bestLapsMs":{"snack":"fast"}}',
+    '{"version":2,"toy":8,"trackId":{}}',
   ])('survives a damaged save: %s', (damaged) => {
     stored = damaged;
     expect(loadSave()).toEqual(NOTHING);

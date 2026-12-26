@@ -20,6 +20,16 @@ function createTexture(
   return texture;
 }
 
+/**
+ * For textures of things that cast a shadow. Three keeps the last one of them in
+ * its own material and would upload it again for the next stage; version 0 means
+ * that there is nothing to upload.
+ */
+export function disposeTexture(texture: THREE.Texture): void {
+  texture.dispose();
+  texture.version = 0;
+}
+
 /** Herringbone parquet, one tile is 8 x 8 plank widths. */
 export function createParquetTexture(): THREE.CanvasTexture {
   const size = 512;

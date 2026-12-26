@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { CarSnapshot, Vec3 } from '../../sim/types';
 import type { Lookout } from '../children/Children';
 import { SCENERY_TILE, type SceneryBatch } from '../SceneryBatch';
+import { disposeTexture } from '../textures';
 
 /*
  * Rooms are built at the scale of a toy car, 1 unit = 3.125 cm (1:32). Furniture
@@ -156,7 +157,7 @@ export abstract class Room {
       material.dispose();
     }
     for (const texture of this.ownedTextures) {
-      texture.dispose();
+      disposeTexture(texture);
     }
   }
 }

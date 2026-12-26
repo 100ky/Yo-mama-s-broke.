@@ -50,13 +50,11 @@ function createCake(): {
     return geometry;
   };
   return {
+    // Its top is under the sugar, so it can be flat
     crumb: ring([
-      [5.2, 0],
-      [5.5, 1],
-      [5.3, 2.6],
+      [5.4, 0],
+      [5.4, 2.4],
       [4.7, 3.8],
-      [3.6, 4.5],
-      [2.4, 4.2],
       [1.5, 3],
       [1.2, 0.6],
     ]),

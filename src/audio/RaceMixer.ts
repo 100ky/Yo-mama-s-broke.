@@ -22,8 +22,8 @@ const DRIVING_SOUNDS: Record<ToyKind, SoundName> = {
   engine: 'chuff',
   robot: 'tramp',
 };
-/** What the toys say when the player bumps into them, or high up in the air. */
-const VOICES: Partial<Record<ToyKind, SoundName>> = {
+/** What the toys say when picked, bumped into, or high up in the air. */
+export const VOICES: Partial<Record<ToyKind, SoundName>> = {
   duck: 'quack',
   engine: 'whistle',
   robot: 'beep',

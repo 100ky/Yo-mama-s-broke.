@@ -4,6 +4,7 @@ import type { TrackDefinition } from './track';
 export const LIVING_ROOM_TRACK: TrackDefinition = {
   id: 'living-room',
   name: 'Obývák',
+  note: 'Dlouhý okruh po podlaze',
   laps: 3,
   roadHalfWidth: 5.5,
   corners: [
@@ -27,10 +28,13 @@ export const LIVING_ROOM_TRACK: TrackDefinition = {
 export const SNACK_TRACK: TrackDefinition = {
   id: 'snack',
   name: 'Svačina',
+  note: 'Na stůl a skokem dolů',
   laps: 3,
   roadHalfWidth: 5,
   corners: [
-    { x: 16, z: 32 },
+    { x: 24, z: 32 },
+    // The ramp has to end before the edge of the counter, not in the bend on it
+    { x: -56, z: 32, y: 24.3 },
     { x: -73, z: 32, y: 24.3, radius: 16 },
     { x: -73, z: 0, y: 24.3, radius: 16 },
     { x: -42, z: 0, y: 24.3, radius: 16 },
@@ -42,7 +46,7 @@ export const SNACK_TRACK: TrackDefinition = {
     { x: 62, z: 0, y: 14.7 },
     { x: 91, z: 0, y: 11.5, radius: 16 },
     { x: 91, z: 32, y: 3, radius: 16 },
-    { x: 62, z: 32 },
+    { x: 54, z: 32 },
   ],
 };
 
@@ -52,6 +56,7 @@ export const AQUARIUM_WATER_Y = 22.5;
 export const AQUARIUM_TRACK: TrackDefinition = {
   id: 'aquarium',
   name: 'Akvárium',
+  note: 'Pod vodou i nad ní',
   laps: 3,
   roadHalfWidth: 5,
   waterY: AQUARIUM_WATER_Y,

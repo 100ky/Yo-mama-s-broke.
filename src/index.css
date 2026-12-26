@@ -1,5 +1,26 @@
 @import "tailwindcss";
 
+/* Subset of Corben Bold by Vernon Adams, see ui/fonts/OFL.txt */
+@font-face {
+  font-family: "Autodraha";
+  src: url("./ui/fonts/autodraha-bold.woff2") format("woff2");
+  font-weight: 700 900;
+  font-display: block;
+}
+
+@theme {
+  --font-toy: "Autodraha", ui-serif, serif;
+  /* Inks and paper of the leaflet */
+  --color-ink: #1f2857;
+  --color-ink-light: #34428a;
+  --color-ink-pale: #c4d3ea;
+  --color-sun: #ffd02f;
+  --color-crayon: #dc2626;
+}
+
+/* The leaflet is large enough for a big title and small print, unlike on phones */
+@custom-variant roomy (@media (orientation: landscape) and (min-height: 35rem));
+
 @layer base {
   html,
   body,
@@ -41,10 +62,129 @@
     animation: count-pop 0.35s ease-out;
   }
 
-  /* The path is one unit long */
+  /*
+   * A poster that gets larger with the screen: everything on it is in em. It is
+   * turned a bit, so three of its edges stay out of the screen. The rays come from
+   * the toy that the children show next to it.
+   */
+  .leaflet {
+    --bleed: 4%;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 1em;
+    position: absolute;
+    inset: calc(-1 * var(--bleed)) calc(-1 * var(--bleed))
+      calc(-1 * var(--bleed)) auto;
+    width: calc(var(--share) + var(--bleed));
+    padding: calc(4dvh + max(1.5em, env(safe-area-inset-top)))
+      calc(4dvw + max(1.6em, env(safe-area-inset-right)))
+      calc(4dvh + max(1.5em, env(safe-area-inset-bottom))) 2.4em;
+    font-size: min(2.56dvh, 1.185dvw);
+    rotate: 1.1deg;
+    background: repeating-conic-gradient(
+      from -2deg at -36% 62%,
+      #ffd638 0 3deg,
+      #ffcb1f 3deg 6deg
+    );
+    box-shadow:
+      0 0 0.5em rgb(0 0 0 / 0.4),
+      0 0 5em rgb(0 0 0 / 0.55);
+    transition:
+      translate 0.3s ease-in,
+      rotate 0.3s ease-in,
+      display 0.3s allow-discrete;
+    animation: leaflet-in 0.6s cubic-bezier(0.2, 1.1, 0.4, 1);
+
+    @variant roomy {
+      font-size: min(2.25dvh, 1.185dvw);
+    }
+  }
+
+  .leaflet[data-open="false"] {
+    display: none;
+    translate: 110% 0;
+    rotate: 7deg;
+  }
+
+  /* It came folded into quarters */
+  .leaflet::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 30;
+    pointer-events: none;
+    background:
+      linear-gradient(
+        90deg,
+        transparent 48.6%,
+        rgb(0 0 0 / 0.1) 50%,
+        rgb(255 255 255 / 0.22) 50.2%,
+        transparent 51.5%
+      ),
+      linear-gradient(
+        transparent 51%,
+        rgb(0 0 0 / 0.07) 53%,
+        rgb(255 255 255 / 0.2) 53.3%,
+        transparent 55%
+      );
+  }
+
+  /* Narrow window; phones are asked to turn around */
+  @media (orientation: portrait) {
+    .leaflet {
+      inset: auto calc(-1 * var(--bleed)) calc(-1 * var(--bleed));
+      width: auto;
+      height: calc(var(--share) + var(--bleed));
+      padding-inline: calc(4dvw + 1.4em);
+      font-size: min(1.46dvh, 2.05dvw);
+      background-image: repeating-conic-gradient(
+        from -2deg at 50% -36%,
+        #ffd638 0 3deg,
+        #ffcb1f 3deg 6deg
+      );
+    }
+
+    .leaflet[data-open="false"] {
+      translate: 0 110%;
+    }
+  }
+
+  /* The red ink did not hit the blue one */
+  .misprint {
+    text-shadow:
+      0.035em 0.035em 0 var(--color-sun),
+      0.075em 0.075em 0 var(--color-crayon);
+  }
+
+  /* Coarse dots of cheap print, fading upwards */
+  .halftone::before {
+    content: "";
+    position: absolute;
+    inset: 40% 0 0;
+    background:
+      radial-gradient(circle, #8fc4e8 32%, transparent 36%) 0 0 / 0.62em 0.62em,
+      radial-gradient(circle, #8fc4e8 32%, transparent 36%) 0.31em 0.31em /
+      0.62em 0.62em;
+    mask: linear-gradient(transparent, rgb(0 0 0 / 0.6));
+  }
+
+  /* Ride ticket with a notch at both ends */
+  .ticket {
+    mask:
+      radial-gradient(circle at 0, transparent 0.9em, #000 0.95em) left / 51%
+      100% no-repeat,
+      radial-gradient(circle at 100%, transparent 0.9em, #000 0.95em) right /
+      51% 100% no-repeat;
+  }
+
+  /* A flat key that turns around its shaft */
+  .group:is(:hover, :focus-visible, :active) .wind-up-key {
+    animation: key-turn 0.9s ease-in-out infinite;
+  }
+
   .crayon-ring {
-    stroke-dasharray: 1;
-    animation: crayon-draw 0.4s ease-out;
+    animation: crayon-draw 0.45s ease-out;
   }
 
   /* Serrated edges of paper torn off a till, revealed line by line */
@@ -65,9 +205,12 @@
   @media (prefers-reduced-motion: reduce) {
     .count-pop,
     .crayon-ring,
+    .leaflet,
     .receipt,
-    .stamp {
+    .stamp,
+    .group .wind-up-key {
       animation: none;
+      transition: none;
     }
   }
 }
@@ -79,9 +222,28 @@
   }
 }
 
+@keyframes leaflet-in {
+  from {
+    translate: 110% 0;
+    rotate: 7deg;
+  }
+}
+
+@keyframes key-turn {
+  50% {
+    transform: scaleX(-1);
+  }
+}
+
+/* The path is one unit long */
 @keyframes crayon-draw {
   from {
+    stroke-dasharray: 1;
     stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dasharray: 1;
+    stroke-dashoffset: 0;
   }
 }
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { BotController } from '../sim/BotController';
-import { TOY_RACERS } from '../sim/racers';
+import { lineUpRacers } from '../sim/racers';
 import { createTrack } from '../sim/track';
 import { LIVING_ROOM_TRACK, TRACKS } from '../sim/tracks';
 import {
@@ -12,6 +12,7 @@ import {
 import { LocalSession } from './LocalSession';
 
 const track = createTrack({ ...LIVING_ROOM_TRACK, laps: 1 });
+const TOY_RACERS = lineUpRacers('tin-car');
 const PLAYER = TOY_RACERS.findIndex(({ id }) => id === PLAYER_CAR_ID);
 const BLIND_DRIVER: InputCommand = {
   tick: 0,

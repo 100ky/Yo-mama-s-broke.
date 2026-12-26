@@ -18,6 +18,8 @@ export interface TrackCorner {
 export interface TrackDefinition {
   id: string;
   name: string;
+  /** A few words for the menu. */
+  note: string;
   laps: number;
   roadHalfWidth: number;
   /** Height of the water that cars can fall into [m], if there is some. */

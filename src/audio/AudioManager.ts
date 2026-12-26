@@ -30,7 +30,7 @@ export class AudioManager {
   );
   /** Fills up shortly after the page has loaded. */
   private readonly howls = new Map<SoundName, Howl>();
-  private readonly mixer = new RaceMixer(useGameStore.getState().racers);
+  private mixer = new RaceMixer(useGameStore.getState().racers);
   /** Howler ids of the loops that play. */
   private readonly loopIds = new Map<PlayedSound, number>();
   private readonly unsubscribe: () => void;
@@ -46,6 +46,10 @@ export class AudioManager {
     this.worker.postMessage(Howler.ctx?.sampleRate ?? 44100);
 
     this.unsubscribe = useGameStore.subscribe((state, previous) => {
+      if (state.racers !== previous.racers) {
+        this.mixer = new RaceMixer(state.racers);
+        this.unlock();
+      }
       if (state.raceId !== previous.raceId)
         this.mixer.reset(state.track.waterY);
       if (state.track !== previous.track) this.unlock();

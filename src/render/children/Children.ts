@@ -1,7 +1,11 @@
 import * as THREE from 'three';
 import { createPrng } from '../../sim/prng';
 import { offsetFromCentre, type Track } from '../../sim/track';
-import { WINDING_TICKS, type WorldSnapshot } from '../../sim/types';
+import {
+  type CarSnapshot,
+  WINDING_TICKS,
+  type WorldSnapshot,
+} from '../../sim/types';
 import type { CarVisualRig } from '../CarVisualRig';
 import {
   type Arm,
@@ -44,6 +48,12 @@ export interface Lookout {
   to: number;
 }
 
+/** Where the camera is and what it looks at. */
+export interface View {
+  readonly eye: THREE.Vector3;
+  readonly target: THREE.Vector3;
+}
+
 interface Watcher {
   child: Child;
   arms: readonly [front: Arm, back: Arm];
@@ -63,6 +73,25 @@ const POSTURES: Record<Lookout['posture'], Posture> = {
 /** Up on the knees with joy. */
 const CHEERING: Posture = { ...KNEELING, hips: 8, lean: 0.1 };
 const FLAT_HAND: Grip = { knuckles: 0, fingertips: 0, thumb: 0 };
+
+/** In the menu they kneel next to each other behind the toy on a palm. */
+const SHOWING: Posture = { ...KNEELING, hips: 7, lean: 0.3 };
+const CURIOUS: Posture = { ...SHOWING, lean: 0.42 };
+/** Height of that toy above the road [m]. */
+const SHOW_HEIGHT = 17;
+/** The palm gets another toy this much lower, out of the picture [m]. */
+const SHOW_DROP = 9;
+/** Spring that moves the palm up and down. */
+const SHOW_STIFFNESS = 150;
+const SHOW_DAMPING = 17;
+/** The toy looks past the camera and turns to both sides of that [rad]. */
+const SHOW_ANGLE = 0.85;
+const SHOW_TURN = 0.75;
+/** It runs on the spot as if it went this fast [m/s]. */
+const SHOW_SPEED = 7;
+/** Middle of the palm in front of the wrist, and its skin above it [m]. */
+const PALM_REACH = 2.2;
+const PALM_THICKNESS = 0.5;
 
 const TURNS = 3;
 /** Ticks of one turn of the key, as long as its sound. */
@@ -111,6 +140,18 @@ export class Children {
   private readonly isDecided: boolean[];
   private isAtStart = true;
   private time = 0;
+
+  /** The menu looks from here at the toy on the palm and at the children. */
+  readonly portrait: View;
+  /** Directions in that picture: to the camera, and to the right. */
+  private readonly showFront = new THREE.Vector3();
+  private readonly showRight = new THREE.Vector3();
+  private readonly showSpot = new THREE.Vector3();
+  private shown: CarVisualRig | null = null;
+  /** 0 out of the picture, 1 up. */
+  private showLift = 0;
+  private showLiftSpeed = 0;
+  private showTime = 0;
 
   private readonly forward = new THREE.Vector3();
   private readonly right = new THREE.Vector3();
@@ -162,11 +203,31 @@ export class Children {
     for (const { mesh } of [boy, girl, ...this.rescueArms]) {
       this.root.add(mesh);
     }
+
+    // The sun comes from +X, so this is the side with the light on the faces
+    const line = track.samples[0];
+    const { showFront, showRight, showSpot } = this;
+    showFront.set(line.dirX, 0, line.dirZ);
+    if (showFront.x < 0) showFront.negate();
+    showRight.crossVectors(WORLD_UP, showFront);
+    showSpot.set(line.x, line.y + SHOW_HEIGHT, line.z);
+    this.portrait = {
+      eye: showSpot.clone().addScaledVector(showFront, 7),
+      target: showSpot.clone(),
+    };
+    this.portrait.eye.y += 2.2;
+    this.portrait.target.y += 1.6;
     this.reset();
+  }
+
+  /** The toy on the palm, null unless the menu is open. */
+  get shownToy(): THREE.Group | null {
+    return this.shown?.root ?? null;
   }
 
   /** Back to the grid before a new race. */
   reset(): void {
+    this.shown = null;
     this.isAtStart = true;
     this.isDecided.fill(false);
     const line = this.track.samples[0];
@@ -211,6 +272,96 @@ export class Children {
     for (let i = 0; i < this.rescueArms.length; i += 1) {
       const isRescue = cars[i].isHeld && race.countdownTicks === 0;
       this.rescueArms[i].update(this.rigs[i], isRescue, dt);
+    }
+  }
+
+  // --- The menu --------------------------------------------------------------
+
+  /** The girl holds the player's toy on her palm and both look at it. */
+  present(car: CarSnapshot, dt: number): void {
+    this.time += dt;
+    const [boy, girl] = this.watchers;
+    const rig = this.rigs[this.playerIndex];
+    if (!this.shown) {
+      this.gather(boy.child, -17, 5.5, CURIOUS, -0.35);
+      this.gather(girl.child, -15, -4.5, SHOWING, 0);
+      this.takeToy(rig);
+      this.showLift = 0;
+      this.showLiftSpeed = 0;
+    }
+
+    // Another toy comes after the old one has left the picture
+    const goal = this.shown === rig ? 1 : 0;
+    this.showLiftSpeed +=
+      ((goal - this.showLift) * SHOW_STIFFNESS -
+        this.showLiftSpeed * SHOW_DAMPING) *
+      dt;
+    this.showLift += this.showLiftSpeed * dt;
+    if (goal === 0 && this.showLift < 0.05) this.takeToy(rig);
+
+    const { wrist, fingers, back, showFront, showRight, showSpot } = this;
+    const { left: arm } = girl.child;
+    const breath = Math.sin(this.time * 1.9) * 0.1;
+    this.showTime += dt;
+    wrist.copy(showSpot);
+    wrist.y -= SHOW_DROP * (1 - this.showLift) - breath;
+    this.shown?.show(
+      wrist,
+      Math.atan2(-showFront.x, -showFront.z) +
+        SHOW_ANGLE -
+        SHOW_TURN * Math.sin(this.showTime * 0.7),
+      this.showTime * SHOW_SPEED,
+      car,
+    );
+
+    fingers.copy(showFront).addScaledVector(showRight, 0.25).normalize();
+    wrist.addScaledVector(fingers, -PALM_REACH).y -= PALM_THICKNESS;
+    back.copy(WORLD_UP).negate();
+    arm.elbowHint.set(-0.6, -1, 0.3);
+    arm.bendFingers(FLAT_HAND);
+    this.placeHand(girl.child, arm, 1);
+    arm.solve();
+
+    for (const { child } of this.watchers) {
+      child.joy = 0.8;
+      child.surprise *= Math.exp(-SURPRISE_RATE * 0.4 * dt);
+      this.watchToy(child, this.playerIndex, dt);
+    }
+  }
+
+  /** Children take their places in the picture. */
+  private gather(
+    child: Child,
+    ahead: number,
+    right: number,
+    posture: Posture,
+    turn: number,
+  ): void {
+    const { showFront, showRight, gaze } = this;
+    child.mesh.position
+      .copy(this.showSpot)
+      .addScaledVector(showFront, ahead)
+      .addScaledVector(showRight, right).y -= SHOW_HEIGHT;
+    gaze.copy(showFront).addScaledVector(showRight, turn);
+    child.mesh.rotation.y = Math.atan2(-gaze.x, -gaze.z);
+    child.setPosture(posture);
+    for (const arm of [child.left, child.right]) {
+      const side = arm === child.left ? -1 : 1;
+      arm.wrist.copy(arm.shoulder);
+      arm.wrist.x += side * 2;
+      arm.wrist.y -= 13;
+      arm.turn.identity();
+      arm.elbowHint.copy(ELBOW_BACK);
+      arm.bendFingers(OPEN_HAND);
+      arm.solve();
+    }
+  }
+
+  private takeToy(rig: CarVisualRig): void {
+    this.shown = rig;
+    this.showTime = 0;
+    for (const { child } of this.watchers) {
+      child.surprise = 1;
     }
   }
 

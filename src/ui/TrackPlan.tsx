@@ -135,23 +135,23 @@ export function TrackPlan({ track }: { track: TrackDefinition }) {
 
   return (
     <svg viewBox={plan.viewBox} aria-hidden="true" className="h-full w-full">
-      <path d={plan.shadow} className="fill-slate-300" />
+      <path d={plan.shadow} className="fill-ink-pale" />
       <path
         d={plan.pillars}
-        className="stroke-slate-400"
+        className="stroke-ink-light/50"
         strokeWidth={2.5}
         fill="none"
       />
       {plan.layers.map(({ road, edges, centreline }) => (
         <g key={road} fill="none">
-          <path d={edges} className="stroke-zinc-50" strokeWidth={2.5} />
-          <path d={road} className="fill-slate-800" />
-          <path d={centreline} className="stroke-slate-300" strokeWidth={0.8} />
+          <path d={edges} className="stroke-white" strokeWidth={2.5} />
+          <path d={road} className="fill-ink" />
+          <path d={centreline} className="stroke-ink-pale" strokeWidth={0.8} />
         </g>
       ))}
       <path
         d={plan.flights}
-        className="stroke-red-600"
+        className="stroke-crayon"
         strokeWidth={2}
         strokeDasharray="4 3"
         fill="none"

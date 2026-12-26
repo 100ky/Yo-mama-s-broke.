@@ -48,6 +48,7 @@ export class GameEngine {
   private readonly sunLight: THREE.DirectionalLight;
   private stage: Stage;
   private pickedTrack: TrackDefinition | null = null;
+  private racers = useGameStore.getState().racers;
 
   // Pre-allocated scratch vectors to avoid per-frame GC allocations
   private readonly shadowFocus = new THREE.Vector3();
@@ -236,7 +237,7 @@ export class GameEngine {
       }
     }
 
-    const { phase, raceId, track } = useGameStore.getState();
+    const { phase, raceId, racers, track } = useGameStore.getState();
     const clampedDt = Math.min(rawDtSec, MAX_FRAME_DT);
 
     if (track !== this.stage.definition) {
@@ -246,9 +247,15 @@ export class GameEngine {
       if (!isShown) return;
       this.stage.dispose();
       this.stage = this.createStage();
+      this.chase.showTrack();
       void this.stage.init();
     }
     const { stage } = this;
+    if (racers !== this.racers) {
+      this.racers = racers;
+      stage.lineUp(racers);
+      this.chase.showToy();
+    }
     if (!stage.isReady) return;
 
     if (raceId !== this.raceId) {
@@ -270,15 +277,16 @@ export class GameEngine {
       }
     }
 
-    stage.sync(this.accumulator / FIXED_DT, clampedDt);
     const { player } = stage;
     if (phase === 'menu') {
-      this.chase.tour(stage.track, clampedDt);
+      this.chase.tour(stage.track, stage.portrait, clampedDt);
+      stage.present(this.chase.isAtChildren, clampedDt);
       this.chase.camera.getWorldDirection(this.shadowFocus);
       this.shadowFocus
         .multiplyScalar(SHADOW_LEAD)
         .add(this.chase.camera.position);
     } else {
+      stage.sync(this.accumulator / FIXED_DT, clampedDt);
       const { tick, race } = stage.session.getCurrentSnapshot();
       if (race.countdownTicks > WINDING_TICKS) {
         const ticks = tick + this.accumulator / FIXED_DT;

@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { TOY_RACERS } from '../sim/racers';
+import { lineUpRacers } from '../sim/racers';
 import type { CarSnapshot, WorldSnapshot } from '../sim/types';
 import { RaceMixer } from './RaceMixer';
 
+const TOY_RACERS = lineUpRacers('tin-car');
 const [DUCK, ENGINE, ROBOT, PLAYER] = [0, 1, 2, 3];
 
 /** The player's car stands at the origin and faces -Z, the toys are far away. */

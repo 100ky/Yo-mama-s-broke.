@@ -65,7 +65,7 @@ const MAX_HEAD_PITCH = 1;
 /** Eyes do the rest of looking up and down. */
 const HEAD_PITCH_PART = 0.65;
 const LID_OPEN = 0.95;
-const LID_CLOSED = -0.75;
+const LID_CLOSED = -1;
 
 /** How the child sits, stands or lies, before it moves its head and hands. */
 export interface Posture {
@@ -300,9 +300,10 @@ export class Child {
       );
       lids.push(
         puppet.addBone(this.head, ...at, (batch) => {
+          // Even the middle of each flat face has to stay above the pupil
           batch.addGeometry(
             new THREE.SphereGeometry(
-              EYE_RADIUS * 1.09,
+              EYE_RADIUS * 1.18,
               10,
               3,
               0,

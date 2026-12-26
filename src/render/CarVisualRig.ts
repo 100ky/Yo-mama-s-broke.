@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { CarSnapshot } from '../sim/types';
 import { SceneryBatch } from './SceneryBatch';
+import { disposeTexture } from './textures';
 import { addWindUpKey } from './toys/shapes';
 
 function lerpAngle(a: number, b: number, t: number): number {
@@ -102,6 +103,31 @@ export abstract class CarVisualRig {
 
     this.yaw = lerpAngle(prev.yaw, curr.yaw, alpha);
     this.up.copy(prev.up).lerp(this.nextUp.copy(curr.up), alpha).normalize();
+    this.turnRoot();
+
+    const targetRoll = curr.steer * (curr.isDrifting ? 0.14 : 0.08);
+    this.bodyTilt.rotation.z += (targetRoll - this.bodyTilt.rotation.z) * 0.2;
+
+    const driven = prev.progress + (curr.progress - prev.progress) * alpha;
+    this.run(driven, curr);
+  }
+
+  /** Stands level somewhere off the road and runs on the spot, for the menu. */
+  show(
+    position: THREE.Vector3,
+    yaw: number,
+    driven: number,
+    car: CarSnapshot,
+  ): void {
+    this.root.position.copy(position);
+    this.yaw = yaw;
+    this.up.set(0, 1, 0);
+    this.turnRoot();
+    this.bodyTilt.rotation.z = 0;
+    this.run(driven, car);
+  }
+
+  private turnRoot(): void {
     this.forward
       .set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw))
       .projectOnPlane(this.up)
@@ -110,13 +136,11 @@ export abstract class CarVisualRig {
     this.back.copy(this.forward).negate();
     this.basis.makeBasis(this.right, this.up, this.back);
     this.root.quaternion.setFromRotationMatrix(this.basis);
+  }
 
-    const targetRoll = curr.steer * (curr.isDrifting ? 0.14 : 0.08);
-    this.bodyTilt.rotation.z += (targetRoll - this.bodyTilt.rotation.z) * 0.2;
-
-    const driven = prev.progress + (curr.progress - prev.progress) * alpha;
+  private run(driven: number, car: CarSnapshot): void {
     this.key.rotation.z = this.windUp - driven * KEY_TURN;
-    this.animate(driven, curr);
+    this.animate(driven, car);
   }
 
   /** Becomes a ghost right in front of the camera, so that it hides nothing. */
@@ -133,7 +157,7 @@ export abstract class CarVisualRig {
     for (const geometry of this.ownedGeometries) {
       geometry.dispose();
     }
-    this.material.map?.dispose();
+    if (this.material.map) disposeTexture(this.material.map);
     this.material.dispose();
   }
 }

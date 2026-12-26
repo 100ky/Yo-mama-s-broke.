@@ -67,22 +67,19 @@ export class SceneryBatch {
     }
   }
 
+  /** Unlike a prism it has a bottom too: toys on the floor look at it from below. */
   addBox(
     [minX, maxX]: Range,
     [minY, maxY]: Range,
     [minZ, maxZ]: Range,
     color: THREE.Color,
   ): void {
-    this.addPrism(
-      [
-        { x: minX, y: minY, z: maxZ },
-        { x: maxX, y: minY, z: maxZ },
-        { x: maxX, y: minY, z: minZ },
-        { x: minX, y: minY, z: minZ },
-      ],
-      maxY - minY,
-      color,
-    );
+    const a = { x: minX, y: minY, z: maxZ };
+    const b = { x: maxX, y: minY, z: maxZ };
+    const c = { x: maxX, y: minY, z: minZ };
+    const d = { x: minX, y: minY, z: minZ };
+    this.addPrism([a, b, c, d], maxY - minY, color);
+    this.addQuad([d, c, b, a], color);
   }
 
   /** Box standing on `y`, turned by `yaw` around its centre. */

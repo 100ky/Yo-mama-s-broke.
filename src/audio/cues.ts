@@ -1,6 +1,6 @@
 import { FIXED_DT, PLAYER_CAR_ID, WINDING_TICKS } from '../sim/types';
-import type { GameStoreState } from '../store/gameStore';
-import type { PlayedSound } from './RaceMixer';
+import { type GameStoreState, getPlayerToy } from '../store/gameStore';
+import { type PlayedSound, VOICES } from './RaceMixer';
 
 const WINDING_SECONDS = WINDING_TICKS * FIXED_DT;
 
@@ -19,6 +19,10 @@ export function getCues(
   const isPressed = phase !== previous.phase && phase !== 'finished';
   if (isPressed || track !== previous.track) {
     cues.push({ sound: 'click' });
+  }
+  if (state.racers !== previous.racers) {
+    // Whoever cannot speak lets the player hear the spring
+    cues.push({ sound: VOICES[getPlayerToy(state)] ?? 'windUp' });
   }
 
   if (phase === 'racing' && countdown !== previous.countdown) {

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
+import type { ToyKind } from '../sim/racers';
 import type { Standing } from '../sim/standings';
 import { AQUARIUM_TRACK, SNACK_TRACK } from '../sim/tracks';
 import { type GameTelemetry, useGameStore } from '../store/gameStore';
@@ -65,6 +66,13 @@ describe('getCues', () => {
   it('answers a pick of another track', () => {
     expect(names(() => store().pickTrack(AQUARIUM_TRACK))).toEqual(['click']);
     expect(names(() => store().pickTrack(AQUARIUM_TRACK))).toEqual([]);
+  });
+
+  it('lets the picked toy speak', () => {
+    const pick = (toy: ToyKind) => names(() => store().pickToy(toy));
+    expect(pick('duck')).toEqual(['quack']);
+    expect(pick('robot')).toEqual(['beep']);
+    expect(pick('tin-car')).toEqual(['windUp']);
   });
 
   it('answers the buttons of the pause', () => {

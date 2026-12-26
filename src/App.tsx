@@ -58,10 +58,10 @@ export function App() {
   };
 
   return (
-    <div className="relative h-dvh w-full overflow-hidden bg-slate-950">
+    <div className="relative h-dvh w-full overflow-clip bg-slate-950">
       <div ref={canvasHostRef} className="h-full w-full" />
 
-      {phase === 'menu' && <MainMenu onStart={handleStart} />}
+      <MainMenu onStart={handleStart} />
       <HudOverlay />
       {phase === 'finished' && <RaceResults />}
       {inputManager && <TouchControls inputManager={inputManager} />}

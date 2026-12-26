@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import type { Track, TrackSample } from '../sim/track';
+import { LEAFLET_SHARE } from '../store/menuLayout';
 import type { CarVisualRig } from './CarVisualRig';
+import type { View } from './children/Children';
 
 /** Catch-up rates [1/s]; the same feel at 60 and 240 Hz. */
 const FOLLOW_RATE = 7.7;
@@ -10,6 +12,8 @@ const ABOVE = 5.2;
 /** The camera looks at a point this far in front of the car and above it [m]. */
 const LOOK_AHEAD = 2.5;
 const LOOK_ABOVE = 1;
+/** Half of the height of the picture at the distance of 1 m. */
+const HALF_VIEW = Math.tan(THREE.MathUtils.degToRad(31));
 
 /** Point above the centreline, measured from the start line [m]. */
 interface StartPoint {
@@ -33,18 +37,13 @@ const INTRO: StartShot = {
   lookTo: { ahead: -12.5, height: 4 },
 };
 
-/** Behind the menu the children wait with the toys in their hands. */
-const PORTRAIT: StartShot = {
-  from: { ahead: 17, height: 15 },
-  to: { ahead: 11, height: 16 },
-  lookFrom: { ahead: -12, height: 15 },
-  lookTo: { ahead: -12, height: 14.5 },
-};
-const PORTRAIT_SECONDS = 6;
-/** Then the camera flies along the track, but not back into the children [m]. */
+/** The menu shows the children with the toy for this long. */
+const PORTRAIT_SECONDS = 14;
+/** Half of the width that both children need at the distance of 1 m. */
+const PORTRAIT_HALF_WIDTH = 0.46;
+/** Then the camera flies along the whole track [m]. */
 const TOUR_FROM = 6;
-const TOUR_TO = -48;
-const TOUR_SPEED = 15;
+const TOUR_SPEED = 20;
 const TOUR_HEIGHT = 9;
 const TOUR_LOOK_AHEAD = 30;
 
@@ -58,21 +57,40 @@ export class ChaseCamera {
   private readonly lookAt = new THREE.Vector3();
   private readonly tourLookAt = new THREE.Vector3();
   private pitch = 0;
-  /** Time since the camera last looked at the children in the menu [s]. */
+  /** Time since the camera last turned to the children in the menu [s]. */
   private tourTime = 0;
+  private time = 0;
   private needsCut = true;
 
   constructor(aspect: number) {
-    this.camera = new THREE.PerspectiveCamera(62, aspect, 0.5, 300);
+    const fov = THREE.MathUtils.radToDeg(2 * Math.atan(HALF_VIEW));
+    this.camera = new THREE.PerspectiveCamera(fov, aspect, 0.5, 300);
   }
 
-  /** The next frame jumps right to its place and the tour starts again. */
+  /** The next frame jumps right to its place; the menu begins with the children. */
   cut(): void {
     this.needsCut = true;
+    this.showToy();
+  }
+
+  /** The menu goes on with the children, who hold the picked toy. */
+  showToy(): void {
     this.tourTime = 0;
   }
 
+  /** The menu goes on with the flight along the picked track. */
+  showTrack(): void {
+    this.needsCut = true;
+    this.tourTime = PORTRAIT_SECONDS;
+  }
+
+  /** The menu shows the children now, not the track. */
+  get isAtChildren(): boolean {
+    return this.tourTime < PORTRAIT_SECONDS;
+  }
+
   follow(car: CarVisualRig, dt: number): void {
+    this.fillScreen();
     const { position } = car.root;
     const pitch = Math.asin(car.forward.y);
     this.pitch +=
@@ -104,17 +122,26 @@ export class ChaseCamera {
 
   /** Moves in while the toys get to the grid; `t` goes from 0 to 1. */
   intro({ samples }: Track, t: number): void {
+    this.fillScreen();
     this.film(INTRO, samples[0], t);
   }
 
-  /** The children with the toys and a slow flight along the track, on and on. */
-  tour(track: Track, dt: number): void {
+  /** The children with the toy and a flight along the track, on and on. */
+  tour(track: Track, { eye, target }: View, dt: number): void {
+    this.time += dt;
     this.tourTime += dt;
     const distance =
       TOUR_FROM + (this.tourTime - PORTRAIT_SECONDS) * TOUR_SPEED;
-    if (distance > track.length + TOUR_TO) this.tourTime = 0;
-    if (this.tourTime < PORTRAIT_SECONDS) {
-      this.film(PORTRAIT, track.samples[0], this.tourTime / PORTRAIT_SECONDS);
+    if (distance > track.length) this.tourTime = 0;
+    this.leaveRoomForLeaflet(this.isAtChildren ? PORTRAIT_HALF_WIDTH : 0);
+    if (this.isAtChildren) {
+      const { camera } = this;
+      camera.position.copy(eye);
+      camera.lookAt(target);
+      camera.translateX(Math.sin(this.time * 0.4) * 0.6);
+      camera.translateY(Math.sin(this.time * 0.27) * 0.4);
+      camera.lookAt(target);
+      this.needsCut = true;
       return;
     }
 
@@ -126,6 +153,34 @@ export class ChaseCamera {
     this.camera.lookAt(this.tourLookAt);
     this.needsCut = false;
     this.pitch = 0;
+  }
+
+  /**
+   * Moves the middle of the picture into the part of the screen next to the
+   * leaflet and makes it large enough there, at least `halfWidth` to both sides.
+   */
+  private leaveRoomForLeaflet(halfWidth: number): void {
+    const { camera } = this;
+    const { aspect } = camera;
+    const width = aspect > 1 ? 1 - LEAFLET_SHARE : 1;
+    const height = aspect > 1 ? 1 : 1 - LEAFLET_SHARE;
+    const halfView = Math.max(HALF_VIEW, (halfWidth * height) / width / aspect);
+    camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(halfView / height));
+    camera.setViewOffset(
+      aspect,
+      1,
+      ((1 - width) / 2) * aspect,
+      (1 - height) / 2,
+      aspect,
+      1,
+    );
+  }
+
+  private fillScreen(): void {
+    const { camera } = this;
+    if (!camera.view?.enabled) return;
+    camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(HALF_VIEW));
+    camera.clearViewOffset();
   }
 
   private film(shot: StartShot, line: TrackSample, t: number): void {

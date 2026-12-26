@@ -1,9 +1,14 @@
 import { create } from 'zustand';
-import { type RacerDefinition, TOY_RACERS } from '../sim/racers';
+import {
+  lineUpRacers,
+  type RacerDefinition,
+  TOYS,
+  type ToyKind,
+} from '../sim/racers';
 import type { Standing } from '../sim/standings';
 import type { TrackDefinition } from '../sim/track';
 import { TRACKS } from '../sim/tracks';
-import { COUNTDOWN_TICKS, FIXED_DT } from '../sim/types';
+import { COUNTDOWN_TICKS, FIXED_DT, PLAYER_CAR_ID } from '../sim/types';
 import { loadSave, writeSave } from './saveStorage';
 
 export type GamePhase = 'menu' | 'racing' | 'paused' | 'finished';
@@ -29,7 +34,7 @@ export interface GameStoreState extends GameTelemetry {
   muted: boolean;
   /** The picked track, which the engine shows. */
   track: TrackDefinition;
-  /** Everybody in the race including the player, in grid order. */
+  /** Everybody in the race, in grid order; the player has the picked toy. */
   racers: readonly RacerDefinition[];
   /** Changes when the toys go back to the grid, which the engine takes care of. */
   raceId: number;
@@ -43,6 +48,7 @@ export interface GameStoreState extends GameTelemetry {
   isNewRecord: boolean;
   /** Results from the winner to the last racer, empty until the player's finish. */
   standings: readonly Standing[];
+  pickToy: (toy: ToyKind) => void;
   pickTrack: (track: TrackDefinition) => void;
   startRace: () => void;
   togglePause: () => void;
@@ -62,7 +68,12 @@ export function getBestLapMs({
   return bestLapsMs[track.id] ?? null;
 }
 
+export function getPlayerToy({ racers }: GameStoreState): ToyKind {
+  return racers.find(({ id }) => id === PLAYER_CAR_ID)?.toy ?? TOYS[0].kind;
+}
+
 const save = loadSave();
+const savedToy = TOYS.find(({ kind }) => kind === save.toy) ?? TOYS[0];
 
 export const useGameStore = create<GameStoreState>((set) => ({
   phase: 'menu',
@@ -71,17 +82,18 @@ export const useGameStore = create<GameStoreState>((set) => ({
   fps: 0,
   countdown: 0,
   lapTimeMs: 0,
-  place: TOY_RACERS.length,
+  place: TOYS.length,
   isWrongWay: false,
   muted: save.muted,
-  track: TRACKS[0],
-  racers: TOY_RACERS,
+  track: TRACKS.find(({ id }) => id === save.trackId) ?? TRACKS[0],
+  racers: lineUpRacers(savedToy.kind),
   raceId: 0,
   lapTimesMs: [],
   lastLapDeltaMs: null,
   bestLapsMs: save.bestLapsMs,
   isNewRecord: false,
   standings: [],
+  pickToy: (toy) => set({ racers: lineUpRacers(toy) }),
   pickTrack: (track) => set({ track }),
   startRace: () =>
     set((state) => ({
@@ -131,8 +143,20 @@ export const useGameStore = create<GameStoreState>((set) => ({
   toggleMuted: () => set((state) => ({ muted: !state.muted })),
 }));
 
-useGameStore.subscribe(({ bestLapsMs, muted }, previous) => {
-  if (bestLapsMs !== previous.bestLapsMs || muted !== previous.muted) {
-    writeSave({ version: 2, bestLapsMs, muted });
+useGameStore.subscribe((state, previous) => {
+  const { bestLapsMs, muted, racers, track } = state;
+  if (
+    bestLapsMs !== previous.bestLapsMs ||
+    muted !== previous.muted ||
+    racers !== previous.racers ||
+    track !== previous.track
+  ) {
+    writeSave({
+      version: 2,
+      bestLapsMs,
+      muted,
+      toy: getPlayerToy(state),
+      trackId: track.id,
+    });
   }
 });

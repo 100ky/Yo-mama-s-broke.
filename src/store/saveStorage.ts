@@ -7,6 +7,9 @@ export interface SaveData {
   /** Best laps by the id of the track [ms]. */
   bestLapsMs: Readonly<Record<string, number>>;
   muted: boolean;
+  /** The last pick in the menu, missing until there is one. */
+  toy?: string;
+  trackId?: string;
 }
 
 /** Anything can be missing or damaged. */
@@ -16,10 +19,15 @@ interface StoredSave {
   bestLapMs?: unknown;
   bestLapsMs?: Record<string, unknown>;
   muted?: unknown;
+  toy?: unknown;
+  trackId?: unknown;
 }
 
+const asText = (value: unknown) =>
+  typeof value === 'string' ? value : undefined;
+
 function readSave(json: string): SaveData | null {
-  const { version, bestLapMs, bestLapsMs, muted }: StoredSave =
+  const { version, bestLapMs, bestLapsMs, muted, toy, trackId }: StoredSave =
     JSON.parse(json);
   if (version !== 1 && version !== 2) return null;
 
@@ -28,7 +36,13 @@ function readSave(json: string): SaveData | null {
   for (const [trackId, lapMs] of Object.entries(stored)) {
     if (typeof lapMs === 'number') records[trackId] = lapMs;
   }
-  return { version: 2, bestLapsMs: records, muted: Boolean(muted) };
+  return {
+    version: 2,
+    bestLapsMs: records,
+    muted: Boolean(muted),
+    toy: asText(toy),
+    trackId: asText(trackId),
+  };
 }
 
 /** Ask browser to protect client storage from eviction (mitigates iOS Safari ITP 7-day purge). */
